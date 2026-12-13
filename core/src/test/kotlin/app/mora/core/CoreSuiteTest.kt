@@ -31,12 +31,88 @@ class CoreSuiteTest {
         entry!!
         assertEquals("run", entry.word)
         assertEquals("[rʌn]", entry.ipa)
+        assertEquals("[rʌn]", entry.ukIpa)
+        assertEquals(null, entry.usIpa)
         assertEquals(4, entry.forms.size)
         assertEquals(5, entry.collinsStars)
         assertEquals(202, entry.coca.first().rank)
         assertEquals(65, entry.senseRatios.first().percent)
         assertEquals("n. 奔跑；赛跑", entry.brief)
         assertTrue(entry.hasUsAudio && entry.hasUkAudio)
+    }
+
+    @Test
+    fun decodesSchemaV2DualSourceEntryAndLdoceOnlyBrief() {
+        val mergedRaw = """
+            {
+              "w": "record",
+              "uk": "ˈrekɔːd",
+              "us": "ˈrekərd",
+              "ex": ["CET4"],
+              "st": 5,
+              "defs": [{"p": "n.", "t": "记录；唱片"}],
+              "ld": {
+                "v": [
+                  {
+                    "pos": "noun",
+                    "hom": "1",
+                    "uk": "ˈrekɔːd",
+                    "us": "ˈrekərd",
+                    "fq": ["S1", "W1"],
+                    "awl": 1,
+                    "s": [{
+                      "en": "written information",
+                      "cn": "记录，档案",
+                      "le": "information",
+                      "lc": "信息",
+                      "gr": "[C]",
+                      "rg": "formal",
+                      "pt": ["record of"],
+                      "ex": [{"en": "Keep a record.", "cn": "做个记录。"}]
+                    }],
+                    "col": [{"en": "keep a record", "cn": "保存记录", "cat": "verbs"}]
+                  },
+                  {
+                    "pos": "verb",
+                    "hom": "2",
+                    "uk": "rɪˈkɔːd",
+                    "us": "rɪˈkɔːrd",
+                    "fq": ["S3", "W2"],
+                    "s": [{"en": "to write down", "cn": "记录"}],
+                    "pv": [{"h": "record something down", "j": "record down", "cn": "记下"}]
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val entry = DictEntryCodec.decode(mergedRaw)!!
+        assertEquals("ˈrekɔːd", entry.ukIpa)
+        assertEquals("ˈrekərd", entry.usIpa)
+        assertEquals(2, entry.ldoceVariants.size)
+        assertTrue(entry.isAcademicWord)
+        assertTrue(entry.hasDistinctVariantPronunciations)
+        assertEquals(listOf("S1", "W1", "S3", "W2"), entry.longmanFrequencyLabels)
+        assertEquals("information", entry.ldoceVariants[0].senses[0].labelEnglish)
+        assertEquals("keep a record", entry.ldoceVariants[0].collocations[0].english)
+        assertEquals("record down", entry.ldoceVariants[1].phrasalVerbs[0].jumpTarget)
+
+        val ldoceOnlyRaw = """
+            {
+              "w": "café",
+              "uk": "ˈkæfeɪ",
+              "us": "kæˈfeɪ",
+              "ld": {
+                "v": [{
+                  "pos": "noun",
+                  "s": [{"en": "a small restaurant", "cn": "咖啡馆"}]
+                }]
+              }
+            }
+        """.trimIndent()
+        val onlyEntry = DictEntryCodec.decode(ldoceOnlyRaw)!!
+        assertEquals("n. 咖啡馆", onlyEntry.brief)
+        assertTrue(!onlyEntry.hasDistinctVariantPronunciations)
     }
 
     @Test

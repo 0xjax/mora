@@ -6,12 +6,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * 紧凑结构化词条 JSON 的零反射解码器（与 `scripts/dict/tld-parser.ts` 严格对应）。
+ * 紧凑结构化词条 JSON 的零反射解码器（兼容 schema v1 单源 TLD 与 schema v2 双源融合格式）。
  */
 object DictEntryCodec {
     private val json = Json { ignoreUnknownKeys = true }
@@ -72,11 +71,19 @@ object DictEntryCodec {
             )
         } ?: emptyList()
 
+        val ldoceVariants = obj["ld"]?.asObjOrNull()?.let { ldObj ->
+            decodeLdoceVariants(ldObj)
+        } ?: emptyList()
+
+        // v2 使用 uk / us；旧版 v1 仅含单音标 ipa 时平滑迁移为 ukIpa
+        val ukIpa = obj.str("uk") ?: obj.str("ipa")
+        val usIpa = obj.str("us")
         val auMask = obj.int("au") ?: 3
 
         DictEntry(
             word = word,
-            ipa = obj.str("ipa"),
+            ukIpa = ukIpa,
+            usIpa = usIpa,
             forms = obj.strList("frm"),
             lemma = lemma,
             grades = obj.strList("grd"),
@@ -86,10 +93,82 @@ object DictEntryCodec {
             senseRatios = ratios,
             phraseFreq = epfd,
             definitions = defs,
+            ldoceVariants = ldoceVariants,
             hasUsAudio = (auMask and 1) != 0,
             hasUkAudio = (auMask and 2) != 0,
         )
     }.getOrNull()
+
+    private fun decodeLdoceVariants(ldObj: JsonObject): List<LdoceVariant> {
+        val list = ldObj["v"]?.asArrayOrNull() ?: return emptyList()
+        return list.mapNotNull { el ->
+            val v = el.asObjOrNull() ?: return@mapNotNull null
+            val senses = (v["s"] ?: v["senses"])?.asArrayOrNull()?.mapNotNull { sEl ->
+                val s = sEl.asObjOrNull() ?: return@mapNotNull null
+                val en = s.str("en").orEmpty()
+                val cn = s.str("cn")
+                if (en.isEmpty() && cn.isNullOrEmpty()) return@mapNotNull null
+                val examples = (s["ex"] ?: s["examples"])?.asArrayOrNull()?.mapNotNull { exEl ->
+                    decodeExample(exEl)
+                } ?: emptyList()
+                LdoceSense(
+                    english = en,
+                    chinese = cn,
+                    labelEnglish = s.str("le") ?: s.str("labelEn"),
+                    labelChinese = s.str("lc") ?: s.str("labelCn"),
+                    lexUnit = s.str("lu"),
+                    grammar = s.str("gr"),
+                    register = s.str("rg"),
+                    patterns = s.strList("pt"),
+                    examples = examples,
+                )
+            } ?: emptyList()
+
+            val collocations = (v["col"] ?: v["collocations"])?.asArrayOrNull()?.mapNotNull { cEl ->
+                val c = cEl.asObjOrNull() ?: return@mapNotNull null
+                val en = c.str("en") ?: return@mapNotNull null
+                LdoceCollocation(
+                    english = en,
+                    chinese = c.str("cn"),
+                    category = c.str("cat"),
+                    example = c["ex"]?.let(::decodeExample),
+                )
+            } ?: emptyList()
+
+            val phrasalVerbs = v["pv"]?.asArrayOrNull()?.mapNotNull { pEl ->
+                val p = pEl.asObjOrNull() ?: return@mapNotNull null
+                val head = p.str("h") ?: return@mapNotNull null
+                val jump = p.str("j") ?: head
+                LdocePhrasalVerb(
+                    headword = head,
+                    jumpTarget = jump,
+                    chinese = p.str("cn"),
+                    english = p.str("en"),
+                )
+            } ?: emptyList()
+
+            if (senses.isEmpty() && phrasalVerbs.isEmpty()) return@mapNotNull null
+
+            LdoceVariant(
+                partOfSpeech = v.str("pos") ?: "other",
+                homonym = v.str("hom"),
+                ukIpa = v.str("uk"),
+                usIpa = v.str("us"),
+                grammar = v.str("gr"),
+                frequencyLabels = v.strList("fq").ifEmpty { v.strList("freq") },
+                isAcademic = v.int("awl") == 1,
+                senses = senses,
+                collocations = collocations,
+                phrasalVerbs = phrasalVerbs,
+            )
+        }
+    }
+
+    private fun decodeExample(el: JsonElement): LdoceExample? {
+        val obj = el.asObjOrNull() ?: return null
+        val en = obj.str("en") ?: return null
+        return LdoceExample(english = en, chinese = obj.str("cn"))
+    }
 
     private fun JsonElement.asObjOrNull(): JsonObject? = this as? JsonObject
     private fun JsonElement.asArrayOrNull(): JsonArray? = this as? JsonArray
