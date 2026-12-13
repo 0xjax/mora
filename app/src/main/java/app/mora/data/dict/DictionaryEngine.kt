@@ -2,6 +2,7 @@ package app.mora.data.dict
 
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
@@ -33,6 +34,7 @@ import java.util.zip.Inflater
 class DictionaryEngine(private val context: Context) {
 
     private val driver = BundledSQLiteDriver()
+    private val fastCache = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
     private val dbLock = Any()
 
     @Volatile
@@ -46,10 +48,10 @@ class DictionaryEngine(private val context: Context) {
             size > MAX_CACHED_BLOCKS
     }
 
-    private val _meta = MutableStateFlow<DictMeta?>(null)
+    private val _meta = MutableStateFlow<DictMeta?>(readCachedMeta())
     val meta: StateFlow<DictMeta?> = _meta.asStateFlow()
 
-    private val _isFullEdition = MutableStateFlow(false)
+    private val _isFullEdition = MutableStateFlow(fastCache.getBoolean(KEY_META_IS_FULL, false))
     val isFullEdition: StateFlow<Boolean> = _isFullEdition.asStateFlow()
 
     suspend fun warmUp(): DictMeta? = withContext(Dispatchers.IO) {
@@ -91,25 +93,39 @@ class DictionaryEngine(private val context: Context) {
                 }
             }
 
-            // 仍未命中则给拼写建议
-            val fuzzy = queryFuzzy(conn, norm, limit = 6)
+            // 仍未命中时：中文走简明释义反查，英文走编辑距离拼写建议
+            val suggestions = if (WordNormalizer.containsHan(query)) {
+                queryChineseBrief(conn, query, limit = 10)
+            } else {
+                queryFuzzy(conn, norm, limit = 6)
+            }
             return@withContext LookupResult(
                 query = query,
                 entries = emptyList(),
-                suggestions = fuzzy,
+                suggestions = suggestions,
                 elapsedMicros = (System.nanoTime() - t0) / 1_000L,
             )
         }
     }
 
     /**
-     * 前缀即时联想：走 `idx_keys_norm` 范围扫描并按词频 rank 排序，直接带出 brief 简明释义，
-     * 无需解压任何正文块，耗时 < 1ms。
+     * 前缀即时联想：
+     *   - 英文输入走 `idx_keys_norm` 范围扫描按词频排序，无前缀命中时自动回落有界编辑距离纠错；
+     *   - 中文输入直接检索 `brief` 高频释义，实现零额外索引的中英反查。
      */
     suspend fun suggestPrefix(rawPrefix: String, limit: Int = 14): List<DictSuggestion> = withContext(Dispatchers.IO) {
-        val norm = WordNormalizer.normalizeKey(rawPrefix)
-        if (norm.isEmpty()) return@withContext emptyList()
+        val trimmed = rawPrefix.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
         val conn = ensureOpen() ?: return@withContext emptyList()
+
+        if (WordNormalizer.containsHan(trimmed)) {
+            return@withContext synchronized(dbLock) {
+                queryChineseBrief(conn, trimmed, limit)
+            }
+        }
+
+        val norm = WordNormalizer.normalizeKey(trimmed)
+        if (norm.isEmpty()) return@withContext emptyList()
         val upper = nextPrefixBound(norm) ?: return@withContext emptyList()
 
         synchronized(dbLock) {
@@ -133,7 +149,12 @@ class DictionaryEngine(private val context: Context) {
                     }
                 }
             }
-            out
+            if (out.isNotEmpty() || norm.length < 3) {
+                out
+            } else {
+                // 拼写微误时边打边给纠错建议
+                queryFuzzy(conn, norm, limit = limit.coerceAtMost(6))
+            }
         }
     }
 
@@ -215,8 +236,10 @@ class DictionaryEngine(private val context: Context) {
         conn.execSQL("PRAGMA mmap_size = 67108864;")
         connection = conn
         activeFile = file
+        val loadedMeta = readMetaLocked(conn, file.length())
         _isFullEdition.value = isFull
-        _meta.value = readMetaLocked(conn, file.length())
+        _meta.value = loadedMeta
+        writeCachedMeta(loadedMeta, isFull)
     }
 
     private fun closeLocked() {
@@ -403,6 +426,56 @@ class DictionaryEngine(private val context: Context) {
         return null
     }
 
+    private fun queryChineseBrief(conn: SQLiteConnection, hanQuery: String, limit: Int): List<DictSuggestion> {
+        val pattern = "%${hanQuery.replace("%", "").replace("_", "")}%"
+        if (pattern == "%%") return emptyList()
+        val out = ArrayList<DictSuggestion>(limit)
+        val seen = HashSet<String>(limit * 2)
+        // NOTE: 优先扫描高频词（核心与常用词），全量库下避免无边界全表扫描卡顿。
+        val sql = """
+            SELECT key, brief, rank FROM keys
+            WHERE rank <= 80000 AND brief LIKE ?
+            ORDER BY rank ASC, LENGTH(key) ASC
+            LIMIT ?
+        """.trimIndent()
+        conn.prepare(sql).use { stmt ->
+            stmt.bindText(1, pattern)
+            stmt.bindLong(2, (limit * 2).toLong())
+            while (stmt.step() && out.size < limit) {
+                val word = stmt.getText(0)
+                if (seen.add(word.lowercase())) {
+                    out.add(DictSuggestion(word = word, brief = stmt.getText(1), rank = stmt.getInt(2)))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun readCachedMeta(): DictMeta? {
+        val count = fastCache.getInt(KEY_META_COUNT, 0)
+        if (count <= 0) return null
+        return DictMeta(
+            title = fastCache.getString(KEY_META_TITLE, "The Little Dict") ?: "The Little Dict",
+            edition = fastCache.getString(KEY_META_EDITION, "core") ?: "core",
+            entryCount = count,
+            blockCount = fastCache.getInt(KEY_META_BLOCKS, 0),
+            builtAt = fastCache.getString(KEY_META_BUILT_AT, "").orEmpty(),
+            fileSizeBytes = fastCache.getLong(KEY_META_SIZE, 0L),
+        )
+    }
+
+    private fun writeCachedMeta(meta: DictMeta, isFull: Boolean) {
+        fastCache.edit {
+            putString(KEY_META_TITLE, meta.title)
+            putString(KEY_META_EDITION, meta.edition)
+            putInt(KEY_META_COUNT, meta.entryCount)
+            putInt(KEY_META_BLOCKS, meta.blockCount)
+            putString(KEY_META_BUILT_AT, meta.builtAt)
+            putLong(KEY_META_SIZE, meta.fileSizeBytes)
+            putBoolean(KEY_META_IS_FULL, isFull)
+        }
+    }
+
     private fun internalDictDir(): File = File(context.filesDir, "dict")
     private fun internalFullFile(): File = File(internalDictDir(), FULL_DB_NAME)
     private fun externalFullFile(): File? = context.getExternalFilesDir("dict")?.let { File(it, FULL_DB_NAME) }
@@ -412,5 +485,13 @@ class DictionaryEngine(private val context: Context) {
         const val CORE_ASSET_NAME = "tld-core.db"
         const val FULL_DB_NAME = "tld-full.db"
         const val MAX_CACHED_BLOCKS = 48
+        const val FAST_CACHE_PREFS = "mora:fast_cache"
+        const val KEY_META_TITLE = "dict_meta_title"
+        const val KEY_META_EDITION = "dict_meta_edition"
+        const val KEY_META_COUNT = "dict_meta_count"
+        const val KEY_META_BLOCKS = "dict_meta_blocks"
+        const val KEY_META_BUILT_AT = "dict_meta_built_at"
+        const val KEY_META_SIZE = "dict_meta_size"
+        const val KEY_META_IS_FULL = "dict_meta_is_full"
     }
 }

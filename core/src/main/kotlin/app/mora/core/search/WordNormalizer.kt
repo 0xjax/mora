@@ -25,6 +25,35 @@ object WordNormalizer {
         nonWordRegex.replace(input.trim().lowercase(), "")
 
     /**
+     * 生成发音本地缓存文件名（保留词边界并附加稳定短哈希，避免 `take off` 与 `takeoff` 碰撞）。
+     */
+    fun audioCacheKey(input: String): String {
+        val clean = input.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (clean.isEmpty()) return ""
+        val slug = clean.replace(Regex("[^a-z0-9]+"), "_").trim('_').take(40).ifEmpty { "w" }
+        var hash = 0x811c9dc5.toInt()
+        for (ch in clean) {
+            hash = (hash xor ch.code) * 0x01000193
+        }
+        val hex = hash.toUInt().toString(16).padStart(8, '0')
+        return "${slug}_$hex"
+    }
+
+    /**
+     * 紧凑格式化语料词频数字，避免柱状图窄列大数截断（如 56,221 -> 56.2k，1,250,000 -> 1.3M）。
+     */
+    fun formatCompactCount(count: Int): String = when {
+        count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0)
+        count >= 10_000 -> String.format(java.util.Locale.US, "%.1fk", count / 1_000.0)
+        count >= 1_000 -> String.format(java.util.Locale.US, "%.1fk", count / 1_000.0)
+        else -> count.toString()
+    }
+
+    /** 判断文本是否包含中文字符（用于触发极速中文反查）。 */
+    fun containsHan(input: String): Boolean =
+        input.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+
+    /**
      * 生成给定英文词的原型候选列表（按命中优先级排序，不含原词本身）。
      * 用于核心库未收录变形词或输入屈折形式时自动归并到原型。
      */

@@ -1,4 +1,5 @@
 @file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
     androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
     androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
 )
@@ -13,18 +14,22 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +42,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,9 +60,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -65,7 +78,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import app.mora.core.model.CocaFreq
@@ -75,6 +88,7 @@ import app.mora.core.model.EpfdFreq
 import app.mora.core.model.LookupResult
 import app.mora.core.model.SenseRatio
 import app.mora.core.search.WordNormalizer
+import app.mora.data.audio.PronunciationState
 import app.mora.data.store.MoraSettings
 import app.mora.data.store.PronAccent
 import app.mora.ui.components.EditorialSectionHeader
@@ -87,19 +101,21 @@ import java.util.Locale
 /**
  * 0ms 纯原生 Jetpack Compose TLD 词条视图。
  *
- * 首帧即终态，无任何 WebView / CSS / JS 跳动；所有英文词、词形变化与原型均可点击连查。
+ * 首帧即终态，无任何 WebView / CSS / JS 跳动；所有英文词、词形变化与原型均可点击连查，
+ * 支持单击音标直读、长按发音胶囊 0.7× 慢速朗读与长按复制单条释义。
  */
 @Composable
 fun DictEntryContent(
     result: LookupResult,
     settings: MoraSettings,
-    isSaved: Boolean,
+    savedNorms: Set<String>,
     note: String,
-    playingAccent: PronAccent?,
-    onPronounce: (String, PronAccent) -> Unit,
+    pronunciationState: PronunciationState?,
+    onPronounce: (String, PronAccent, Boolean) -> Unit,
     onToggleSave: (DictEntry) -> Unit,
     onJumpWord: (String) -> Unit,
     onSaveNote: ((String, String) -> Unit)? = null,
+    onNotice: ((String) -> Unit)? = null,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -114,6 +130,9 @@ fun DictEntryContent(
             LemmaResolvedBanner(
                 original = result.query,
                 lemma = result.resolvedViaLemma!!,
+                primaryAccent = settings.primaryAccent,
+                pronunciationState = pronunciationState,
+                onPronounce = onPronounce,
             )
         }
 
@@ -121,14 +140,16 @@ fun DictEntryContent(
             if (idx > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
+            val entrySaved = WordNormalizer.normalizeKey(entry.word) in savedNorms
             EntryHeaderBlock(
                 entry = entry,
                 settings = settings,
-                isSaved = isSaved && idx == 0,
-                playingAccent = playingAccent,
+                isSaved = entrySaved,
+                pronunciationState = pronunciationState,
                 onPronounce = onPronounce,
-                onToggleSave = if (idx == 0) ({ onToggleSave(entry) }) else null,
+                onToggleSave = { onToggleSave(entry) },
                 onJumpWord = onJumpWord,
+                onNotice = onNotice,
             )
 
             if (settings.showSenseRatio && entry.senseRatios.isNotEmpty()) {
@@ -146,11 +167,12 @@ fun DictEntryContent(
                 DefinitionsSection(
                     definitions = visibleDefs,
                     onJumpWord = onJumpWord,
+                    onNotice = onNotice,
                 )
             }
 
             if (settings.showCoca && entry.coca.isNotEmpty() && !compact) {
-                CocaFrequencySection(cocaList = entry.coca)
+                CocaFrequencySection(wordKey = entry.word, cocaList = entry.coca)
             }
 
             if (settings.showEpfd && entry.phraseFreq != null) {
@@ -158,14 +180,14 @@ fun DictEntryContent(
             }
         }
 
-        if (!compact && onSaveNote != null) {
+        if (onSaveNote != null && (!compact || note.isNotBlank())) {
             PersonalNoteCard(
                 note = note,
                 onClick = { showNoteEditor = true },
             )
         }
 
-        if (result.elapsedMicros > 0L) {
+        if (settings.showLookupMetrics && result.elapsedMicros > 0L) {
             val ms = result.elapsedMicros / 1000.0
             val formatted = String.format(Locale.US, "%.2f ms", ms)
             Text(
@@ -194,7 +216,11 @@ fun DictEntryContent(
 private fun LemmaResolvedBanner(
     original: String,
     lemma: String,
+    primaryAccent: PronAccent,
+    pronunciationState: PronunciationState?,
+    onPronounce: (String, PronAccent, Boolean) -> Unit,
 ) {
+    val active = pronunciationState?.word.equals(original, ignoreCase = true)
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
@@ -202,15 +228,31 @@ private fun LemmaResolvedBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = "词形归并：$original → $lemma",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
             )
+            IconButton(
+                onClick = { onPronounce(original, primaryAccent, false) },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                    contentDescription = "朗读 $original",
+                    tint = if (active) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -220,10 +262,11 @@ private fun EntryHeaderBlock(
     entry: DictEntry,
     settings: MoraSettings,
     isSaved: Boolean,
-    playingAccent: PronAccent?,
-    onPronounce: (String, PronAccent) -> Unit,
-    onToggleSave: (() -> Unit)?,
+    pronunciationState: PronunciationState?,
+    onPronounce: (String, PronAccent, Boolean) -> Unit,
+    onToggleSave: () -> Unit,
     onJumpWord: (String) -> Unit,
+    onNotice: ((String) -> Unit)?,
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -235,6 +278,7 @@ private fun EntryHeaderBlock(
             listOf(PronAccent.UK, PronAccent.US)
         }
     }
+    val entryPron = pronunciationState?.takeIf { it.word.equals(entry.word, ignoreCase = true) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -252,11 +296,38 @@ private fun EntryHeaderBlock(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 if (!entry.ipa.isNullOrBlank()) {
-                    Text(
-                        text = entry.ipa!!,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.SansSerif),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    // NOTE: TLD 原始词库单音标以英式 RP 为主，标注「英」避免与默认美音胶囊产生错位困惑，且支持单击直读。
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "朗读 ${entry.word}",
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPronounce(entry.word, settings.primaryAccent, false)
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Text(
+                                text = "英",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            )
+                        }
+                        Text(
+                            text = entry.ipa!!,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.SansSerif),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 
@@ -265,6 +336,7 @@ private fun EntryHeaderBlock(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         clipboard.setText(AnnotatedString(entry.word))
+                        onNotice?.invoke("已复制 “${entry.word}”")
                     },
                 ) {
                     Icon(
@@ -274,71 +346,91 @@ private fun EntryHeaderBlock(
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                if (onToggleSave != null) {
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onToggleSave()
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleSave()
+                    },
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = if (isSaved) "取消收藏" else "收藏生词",
+                        tint = if (isSaved) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            contentDescription = if (isSaved) "取消收藏" else "收藏生词",
-                            tint = if (isSaved) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
             }
         }
 
-        // 发音按钮 + 柯林斯星级
+        // 发音胶囊（单击正常读，长按 0.7× 慢速读）+ 柯林斯星级
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             accentOrder.forEach { accent ->
-                val active = playingAccent == accent
+                val matched = entryPron?.takeIf { it.accent == accent }
+                val isThisAccent = matched != null
+                val isLoading = matched?.loading == true
+                val isSlow = matched?.slow == true
                 Surface(
                     shape = CircleShape,
-                    color = if (active) {
+                    color = if (isThisAccent) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    border = if (active) {
+                    border = if (isThisAccent) {
                         BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                     } else {
                         null
                     },
                     modifier = Modifier
+                        .heightIn(min = 38.dp)
                         .clip(CircleShape)
-                        .clickable { onPronounce(entry.word, accent) },
+                        .combinedClickable(
+                            role = Role.Button,
+                            onClickLabel = "${accent.label}音朗读",
+                            onLongClickLabel = "${accent.label}音慢速朗读",
+                            onClick = { onPronounce(entry.word, accent, false) },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onPronounce(entry.word, accent, true)
+                                onNotice?.invoke("${accent.label}音 0.7× 慢速朗读")
+                            },
+                        ),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
-                            contentDescription = "${accent.label}音朗读",
-                            tint = if (active) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            modifier = Modifier.size(16.dp),
-                        )
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 1.8.dp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                                contentDescription = null,
+                                tint = if (isThisAccent) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Text(
-                            text = accent.label,
+                            text = if (isSlow) "${accent.label} 0.7×" else accent.label,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (active) {
+                            color = if (isThisAccent) {
                                 MaterialTheme.colorScheme.onPrimaryContainer
                             } else {
                                 MaterialTheme.colorScheme.onSurface
@@ -414,23 +506,28 @@ private fun EntryHeaderBlock(
                 linkedForms.distinct().forEach { form ->
                     val same = form.equals(entry.word, ignoreCase = true)
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .heightIn(min = 32.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable(enabled = !same) { onJumpWord(form) },
                     ) {
-                        Text(
-                            text = form,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (same) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = form,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (same) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -441,9 +538,18 @@ private fun EntryHeaderBlock(
 @Composable
 private fun CollinsStarDots(stars: Int) {
     Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "柯林斯 $stars 星常用词"
+        },
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Text(
+            text = "柯林斯",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+            modifier = Modifier.padding(end = 2.dp),
+        )
         repeat(5) { idx ->
             val filled = idx < stars
             Box(
@@ -476,7 +582,12 @@ private fun SenseRatioSection(ratios: List<SenseRatio>) {
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .widthIn(min = 68.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -495,7 +606,7 @@ private fun SenseRatioSection(ratios: List<SenseRatio>) {
                         Spacer(Modifier.height(4.dp))
                         Box(
                             modifier = Modifier
-                                .width(56.dp)
+                                .fillMaxWidth()
                                 .height(3.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -519,13 +630,14 @@ private fun SenseRatioSection(ratios: List<SenseRatio>) {
 private fun DefinitionsSection(
     definitions: List<DefinitionLine>,
     onJumpWord: (String) -> Unit,
+    onNotice: ((String) -> Unit)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         EditorialSectionHeader(title = "释义")
         GroupSurface {
             definitions.forEachIndexed { index, line ->
                 if (index > 0) GroupDivider(start = 16.dp)
-                DefinitionRow(line = line, onJumpWord = onJumpWord)
+                DefinitionRow(line = line, onJumpWord = onJumpWord, onNotice = onNotice)
             }
         }
     }
@@ -535,14 +647,29 @@ private fun DefinitionsSection(
 private fun DefinitionRow(
     line: DefinitionLine,
     onJumpWord: (String) -> Unit,
+    onNotice: ((String) -> Unit)?,
 ) {
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     val accent = MaterialTheme.colorScheme.primary
+    val quoteBarColor = MaterialTheme.colorScheme.outlineVariant
     val textColor = if (line.isQuote) {
         MaterialTheme.colorScheme.onSurfaceVariant
     } else {
         MaterialTheme.colorScheme.onSurface
     }
-    val annotated = remember(line.text, accent, textColor) {
+    val linkBaseStyle = remember(line.isQuote, accent, textColor) {
+        if (line.isQuote) {
+            SpanStyle(color = textColor)
+        } else {
+            SpanStyle(
+                color = accent,
+                textDecoration = TextDecoration.Underline,
+            )
+        }
+    }
+    val annotated = remember(line.text, accent, linkBaseStyle) {
         buildAnnotatedString {
             val tokens = WordNormalizer.tokenizeEnglishWords(line.text)
             for (token in tokens) {
@@ -552,13 +679,16 @@ private fun DefinitionRow(
                         LinkAnnotation.Clickable(
                             tag = "word",
                             styles = TextLinkStyles(
-                                style = SpanStyle(color = textColor),
+                                style = linkBaseStyle,
                                 pressedStyle = SpanStyle(
                                     color = accent,
                                     background = accent.copy(alpha = 0.14f),
                                 ),
                             ),
-                            linkInteractionListener = { onJumpWord(target) },
+                            linkInteractionListener = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onJumpWord(target)
+                            },
                         ),
                     ) {
                         append(token.text)
@@ -570,30 +700,49 @@ private fun DefinitionRow(
         }
     }
 
+    val copyLine: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        val full = if (line.pos.isNullOrBlank()) line.text else "${line.pos} ${line.text}"
+        clipboard.setText(AnnotatedString(full))
+        onNotice?.invoke("已复制释义")
+    }
+
     if (line.isQuote) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = copyLine,
+                    onLongClickLabel = "复制引语",
+                )
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .drawBehind {
+                    val barW = 2.dp.toPx()
+                    drawRoundRect(
+                        color = quoteBarColor,
+                        topLeft = Offset(0f, 2.dp.toPx()),
+                        size = Size(barW, (size.height - 4.dp.toPx()).coerceAtLeast(barW)),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                    )
+                }
+                .padding(start = 12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .width(2.dp)
-                    .height(20.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
-            )
             Text(
                 text = annotated,
                 style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
                 color = textColor,
-                modifier = Modifier.weight(1f),
             )
         }
     } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = copyLine,
+                    onLongClickLabel = "复制释义",
+                )
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Top,
@@ -634,10 +783,16 @@ private fun DefinitionRow(
 }
 
 @Composable
-private fun CocaFrequencySection(cocaList: List<CocaFreq>) {
+private fun CocaFrequencySection(
+    wordKey: String,
+    cocaList: List<CocaFreq>,
+) {
     val totalAll = remember(cocaList) { cocaList.sumOf { it.total }.coerceAtLeast(1) }
     val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
-    var expandedPos by rememberSaveable(cocaList.firstOrNull()?.rank) { mutableStateOf<String?>(null) }
+    // 单一词性时默认展开五维分布，减少不必要的一次点击
+    var expandedPos by rememberSaveable(wordKey) {
+        mutableStateOf(if (cocaList.size == 1) cocaList.first().pos else null)
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         EditorialSectionHeader(title = "COCA 语料词频")
@@ -721,7 +876,7 @@ private fun CocaFrequencySection(cocaList: List<CocaFreq>) {
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically(),
                     ) {
-                        CocaGenreChart(item = item, numFmt = numFmt)
+                        CocaGenreChart(item = item)
                     }
                 }
             }
@@ -730,9 +885,9 @@ private fun CocaFrequencySection(cocaList: List<CocaFreq>) {
 }
 
 @Composable
-private fun CocaGenreChart(item: CocaFreq, numFmt: NumberFormat) {
+private fun CocaGenreChart(item: CocaFreq) {
     val maxVal = remember(item) { item.genres.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1 }
-    val labels = listOf("口语", "小说", "杂志", "报纸", "学术")
+    val labels = remember { listOf("口语", "小说", "杂志", "报纸", "学术") }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -742,17 +897,18 @@ private fun CocaGenreChart(item: CocaFreq, numFmt: NumberFormat) {
     ) {
         item.genres.forEachIndexed { idx, (_, count) ->
             val ratio = (count.toFloat() / maxVal.toFloat()).coerceIn(0.06f, 1f)
+            val compactCount = remember(count) { WordNormalizer.formatCompactCount(count) }
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = numFmt.format(count),
+                    text = compactCount,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Clip,
+                    softWrap = false,
                 )
                 Box(
                     modifier = Modifier
@@ -875,7 +1031,7 @@ private fun NoteEditorDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var draft by remember { mutableStateOf(initialNote) }
+    var draft by remember(word, initialNote) { mutableStateOf(initialNote) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("$word · 笔记") },

@@ -35,8 +35,15 @@ internal fun resolveColorScheme(
     return colorSource.staticColorScheme(darkTheme)
 }
 
-fun themeBackgroundColor(context: Context, darkTheme: Boolean, colorSource: ColorSource): Color =
-    resolveColorScheme(context, darkTheme, colorSource).background
+fun themeBackgroundColor(
+    context: Context,
+    darkTheme: Boolean,
+    colorSource: ColorSource,
+    pureBlack: Boolean = false,
+): Color {
+    val resolved = resolveColorScheme(context, darkTheme, colorSource)
+    return if (darkTheme && pureBlack) resolved.withPureBlack().background else resolved.background
+}
 
 @Composable
 fun MoraTheme(

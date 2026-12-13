@@ -76,7 +76,12 @@ class MainActivity : ComponentActivity() {
             ThemeMode.LIGHT -> false
             ThemeMode.DARK -> true
         }
-        val color = themeBackgroundColor(applicationContext, darkTheme, cfg.colorSource)
+        val color = themeBackgroundColor(
+            context = applicationContext,
+            darkTheme = darkTheme,
+            colorSource = cfg.colorSource,
+            pureBlack = cfg.pureBlack,
+        )
         window.setBackgroundDrawable(color.toArgb().toDrawable())
     }
 

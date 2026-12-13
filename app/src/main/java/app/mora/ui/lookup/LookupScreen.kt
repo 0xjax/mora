@@ -1,8 +1,11 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
+)
 
 package app.mora.ui.lookup
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,6 +14,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Close
@@ -56,18 +63,41 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mora.R
@@ -85,6 +115,7 @@ import app.mora.ui.components.rememberLiquidBackdrop
 import app.mora.ui.components.rememberLiquidGlassStyle
 import app.mora.ui.entry.DictEntryContent
 import com.kyant.backdrop.backdrops.layerBackdrop
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
@@ -99,16 +130,32 @@ fun LookupScreen(
     val meta by viewModel.dictMeta.collectAsStateWithLifecycle()
     val isFull by viewModel.isFullEdition.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val historyLoaded by viewModel.historyLoaded.collectAsStateWithLifecycle()
     val savedWords by viewModel.savedWords.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val playingAccent by viewModel.playingAccent.collectAsStateWithLifecycle()
+    val pronState by viewModel.pronunciationState.collectAsStateWithLifecycle()
 
     val backdrop = rememberLiquidBackdrop()
     val glassPillStyle = rememberLiquidGlassStyle(CircleShape)
     val glassSearchStyle = rememberLiquidGlassStyle(RoundedCornerShape(28.dp))
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
+    val searchFocusRequester = remember { FocusRequester() }
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
+    var searchFocused by remember { mutableStateOf(false) }
+    var textFieldValue by remember { mutableStateOf(TextFieldValue(ui.query)) }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+
+    // 外部操作（点历史/随机/返回词栈/清空）更新 query 时同步输入框光标到末尾
+    if (textFieldValue.text != ui.query) {
+        textFieldValue = TextFieldValue(text = ui.query, selection = TextRange(ui.query.length))
+    }
+
+    val savedNorms = remember(savedWords) {
+        savedWords.mapTo(HashSet(savedWords.size * 2)) { it.norm }
+    }
     val currentWord = ui.result?.entries?.firstOrNull()?.word
     val savedEntry = remember(savedWords, currentWord) {
         currentWord?.let { w ->
@@ -116,13 +163,39 @@ fun LookupScreen(
             savedWords.firstOrNull { it.norm == norm }
         }
     }
+    val dictLabel = remember(meta, isFull) {
+        meta?.let {
+            val tag = if (isFull) "完整版" else "核心版"
+            "${it.title} · $tag ${numFmt.format(it.entryCount)} 词"
+        }
+    }
 
-    // 页内词栈回退：逐层退回上一个连查单词，再退回空态首页
-    BackHandler(enabled = ui.result != null || ui.suggestions.isNotEmpty()) {
-        if (ui.suggestions.isNotEmpty()) {
-            viewModel.clearQuery()
-        } else {
-            viewModel.popWordStack()
+    val showSuggestions = searchFocused && ui.suggestions.isNotEmpty()
+
+    // 若用户开启「启动自动聚焦搜索框」，首次进入空态首页时自动拉起键盘
+    LaunchedEffect(Unit) {
+        if (settings.autoFocusSearch && ui.result == null && ui.query.isEmpty()) {
+            searchFocusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
+
+    // 页内词栈系统预测返回：侧滑跟手微缩放，松手逐层退回上一个连查词或空态首页
+    PredictiveBackHandler(enabled = ui.result != null || showSuggestions) { progressFlow ->
+        try {
+            progressFlow.collect { event ->
+                backProgress = event.progress
+            }
+            backProgress = 0f
+            if (showSuggestions) {
+                focusManager.clearFocus()
+                keyboard?.hide()
+                viewModel.dismissSuggestions()
+            } else {
+                viewModel.popWordStack()
+            }
+        } catch (_: CancellationException) {
+            backProgress = 0f
         }
     }
 
@@ -134,34 +207,87 @@ fun LookupScreen(
         }
     }
 
+    val dismissInputAndSuggestions = remember(focusManager, keyboard, viewModel) {
+        {
+            focusManager.clearFocus()
+            keyboard?.hide()
+            viewModel.dismissSuggestions()
+        }
+    }
+
     val submitAndHideKeyboard: (String) -> Unit = { word ->
         keyboard?.hide()
         focusManager.clearFocus()
         viewModel.submitQuery(word, pushStack = true)
     }
 
+    val clearAndFocusSearch: () -> Unit = {
+        viewModel.clearQuery()
+        textFieldValue = TextFieldValue("")
+        searchFocusRequester.requestFocus()
+        keyboard?.show()
+    }
+
+    val clearAllToHome: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        keyboard?.hide()
+        focusManager.clearFocus()
+        viewModel.clearResult()
+    }
+
+    // 滑动正文或首页列表时自动收起键盘与联想浮层
+    val dismissOnScrollConnection = remember(dismissInputAndSuggestions) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && searchFocused && available.y != 0f) {
+                    dismissInputAndSuggestions()
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
     val isBottomBar = settings.searchBarPlacement == SearchBarPlacement.BOTTOM
 
-    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         // 1. 内容主体：作为 Backdrop 采样源，滚动时穿过液态玻璃底/顶栏下方
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .nestedScroll(dismissOnScrollConnection)
+                .graphicsLayer {
+                    val p = backProgress
+                    if (p > 0f) {
+                        val scale = 1f - 0.045f * p
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = size.width * 0.04f * p
+                        alpha = 1f - 0.12f * p
+                    }
+                }
                 .layerBackdrop(backdrop),
         ) {
             val topPadding = if (isBottomBar) 80.dp else 148.dp
             val bottomPadding = if (isBottomBar) 104.dp else 28.dp
+            val contentBottomInsets = if (isBottomBar) {
+                WindowInsets.navigationBars
+            } else {
+                WindowInsets.navigationBars.union(WindowInsets.ime)
+            }
 
             when {
                 ui.result == null -> {
                     IdleLookupContent(
                         history = history,
-                        dictLabel = meta?.let {
-                            val fmt = NumberFormat.getIntegerInstance(Locale.US)
-                            val tag = if (isFull) "完整版" else "核心版"
-                            "${it.title} · $tag ${fmt.format(it.entryCount)} 词"
-                        },
+                        historyLoaded = historyLoaded,
+                        savedNorms = savedNorms,
+                        dictLabel = dictLabel,
                         onSelectWord = submitAndHideKeyboard,
+                        onOpenAllHistory = onOpenWordbook,
                         onRandom = {
                             keyboard?.hide()
                             focusManager.clearFocus()
@@ -169,6 +295,7 @@ fun LookupScreen(
                         },
                         topPadding = topPadding,
                         bottomPadding = bottomPadding,
+                        bottomInsets = contentBottomInsets,
                     )
                 }
 
@@ -179,78 +306,120 @@ fun LookupScreen(
                         onSelectWord = submitAndHideKeyboard,
                         topPadding = topPadding,
                         bottomPadding = bottomPadding,
+                        bottomInsets = contentBottomInsets,
                     )
                 }
 
                 else -> {
-                    val scrollState = rememberScrollState()
-                    LaunchedEffect(currentWord) {
-                        scrollState.scrollTo(0)
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scrollState)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(horizontal = 16.dp)
-                            .padding(top = topPadding, bottom = bottomPadding),
-                    ) {
-                        DictEntryContent(
-                            result = ui.result!!,
-                            settings = settings,
-                            isSaved = savedEntry != null,
-                            note = savedEntry?.note.orEmpty(),
-                            playingAccent = playingAccent,
-                            onPronounce = viewModel::pronounce,
-                            onToggleSave = viewModel::toggleFavorite,
-                            onJumpWord = { next -> viewModel.submitQuery(next, pushStack = true) },
-                            onSaveNote = viewModel::saveNote,
-                        )
+                    // 按 resultVersion 重建 ScrollState(0)，保证每次查新词首帧即在顶部零跳动
+                    key(ui.resultVersion) {
+                        val scrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .windowInsetsPadding(contentBottomInsets)
+                                .padding(horizontal = 16.dp)
+                                .padding(top = topPadding, bottom = bottomPadding),
+                        ) {
+                            DictEntryContent(
+                                result = ui.result!!,
+                                settings = settings,
+                                savedNorms = savedNorms,
+                                note = savedEntry?.note.orEmpty(),
+                                pronunciationState = pronState,
+                                onPronounce = viewModel::pronounce,
+                                onToggleSave = viewModel::toggleFavorite,
+                                onJumpWord = { next ->
+                                    keyboard?.hide()
+                                    focusManager.clearFocus()
+                                    viewModel.submitQuery(next, pushStack = true)
+                                },
+                                onSaveNote = viewModel::saveNote,
+                                onNotice = viewModel::setNotice,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 2. 顶部极简渐隐底衬 + 顶栏（品牌字标/返回 + 词本/偏好玻璃胶囊）
+        // 联想浮层展开时，点内容空白区轻触即收起键盘与联想浮层
+        if (showSuggestions) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = dismissInputAndSuggestions,
+                    ),
+            )
+        }
+
+        // 2. 顶栏区域：渐隐底衬只包裹顶栏与置顶搜索框，不再被联想列表拉长遮挡半屏
         val bg = MaterialTheme.colorScheme.background
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        0f to bg.copy(alpha = 0.92f),
-                        0.72f to bg.copy(alpha = 0.72f),
-                        1f to bg.copy(alpha = 0f),
-                    ),
-                )
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .align(Alignment.TopCenter),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to bg.copy(alpha = 0.92f),
+                            0.74f to bg.copy(alpha = 0.72f),
+                            1f to bg.copy(alpha = 0f),
+                        ),
+                    )
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     if (ui.result != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0f),
+                        // 返回胶囊：词栈非空时展示上一个词，长按一键清栈回首页
+                        Row(
                             modifier = Modifier
-                                .size(44.dp)
-                                .elasticPress()
+                                .height(44.dp)
+                                .elasticPress(swellScale = 1.04f)
                                 .liquidGlass(backdrop, glassPillStyle)
                                 .clip(CircleShape)
-                                .clickable { viewModel.popWordStack() },
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClickLabel = ui.previousWord?.let { "返回 $it" } ?: "返回首页",
+                                    onLongClickLabel = "返回首页",
+                                    onClick = { viewModel.popWordStack() },
+                                    onLongClick = clearAllToHome,
+                                )
+                                .padding(
+                                    start = 11.dp,
+                                    end = if (ui.previousWord != null) 14.dp else 11.dp,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = "返回",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(22.dp),
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "返回",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            ui.previousWord?.let { prev ->
+                                Text(
+                                    text = prev,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 132.dp),
                                 )
                             }
                         }
@@ -263,16 +432,23 @@ fun LookupScreen(
                         )
                     }
 
-                    // 右侧双按钮悬浮液态玻璃岛（词本 + 偏好）
+                    // 右侧双按钮悬浮液态玻璃岛（按压反馈独立作用于单个按钮）
                     Row(
                         modifier = Modifier
                             .height(48.dp)
-                            .elasticPress(swellScale = 1.03f)
                             .liquidGlass(backdrop, glassPillStyle)
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = onOpenWordbook, modifier = Modifier.size(44.dp)) {
+                        IconButton(
+                            onClick = {
+                                dismissInputAndSuggestions()
+                                onOpenWordbook()
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .elasticPress(swellScale = 1.08f),
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.BookmarkBorder,
                                 contentDescription = "词本与历史",
@@ -280,7 +456,15 @@ fun LookupScreen(
                                 modifier = Modifier.size(22.dp),
                             )
                         }
-                        IconButton(onClick = onOpenSettings, modifier = Modifier.size(44.dp)) {
+                        IconButton(
+                            onClick = {
+                                dismissInputAndSuggestions()
+                                onOpenSettings()
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .elasticPress(swellScale = 1.08f),
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.Tune,
                                 contentDescription = "偏好与词库",
@@ -293,20 +477,47 @@ fun LookupScreen(
 
                 if (!isBottomBar) {
                     FloatingSearchField(
-                        query = ui.query,
-                        onQueryChange = viewModel::onQueryChange,
+                        value = textFieldValue,
+                        focusRequester = searchFocusRequester,
+                        onFocusChanged = { focused ->
+                            searchFocused = focused
+                            if (focused && ui.result != null && textFieldValue.text.isNotEmpty()) {
+                                textFieldValue = textFieldValue.copy(
+                                    selection = TextRange(0, textFieldValue.text.length),
+                                )
+                            }
+                        },
+                        onValueChange = { next ->
+                            textFieldValue = next
+                            viewModel.onQueryChange(next.text)
+                        },
                         onSubmit = { submitAndHideKeyboard(ui.query) },
-                        onClear = viewModel::clearQuery,
+                        onClear = clearAndFocusSearch,
+                        onLongClear = clearAllToHome,
+                        onRequestFocus = {
+                            searchFocusRequester.requestFocus()
+                            keyboard?.show()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .liquidGlass(backdrop, glassSearchStyle),
                     )
-                    if (ui.suggestions.isNotEmpty()) {
-                        SuggestionCard(
-                            suggestions = ui.suggestions,
-                            onPick = submitAndHideKeyboard,
-                        )
-                    }
+                }
+            }
+
+            if (!isBottomBar) {
+                AnimatedVisibility(
+                    visible = showSuggestions,
+                    enter = fadeIn() + slideInVertically { -it / 4 },
+                    exit = fadeOut() + slideOutVertically { -it / 4 },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) {
+                    SuggestionCard(
+                        query = ui.query,
+                        suggestions = ui.suggestions,
+                        reverseOrder = false,
+                        onPick = submitAndHideKeyboard,
+                    )
                 }
             }
         }
@@ -322,21 +533,41 @@ fun LookupScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 AnimatedVisibility(
-                    visible = ui.suggestions.isNotEmpty(),
+                    visible = showSuggestions,
                     enter = fadeIn() + slideInVertically { it / 4 },
                     exit = fadeOut() + slideOutVertically { it / 4 },
                 ) {
+                    // 底栏单手模式：最佳命中倒序贴紧搜索框正上方，拇指零长距离移动
                     SuggestionCard(
+                        query = ui.query,
                         suggestions = ui.suggestions,
+                        reverseOrder = true,
                         onPick = submitAndHideKeyboard,
                     )
                 }
 
                 FloatingSearchField(
-                    query = ui.query,
-                    onQueryChange = viewModel::onQueryChange,
+                    value = textFieldValue,
+                    focusRequester = searchFocusRequester,
+                    onFocusChanged = { focused ->
+                        searchFocused = focused
+                        if (focused && ui.result != null && textFieldValue.text.isNotEmpty()) {
+                            textFieldValue = textFieldValue.copy(
+                                selection = TextRange(0, textFieldValue.text.length),
+                            )
+                        }
+                    },
+                    onValueChange = { next ->
+                        textFieldValue = next
+                        viewModel.onQueryChange(next.text)
+                    },
                     onSubmit = { submitAndHideKeyboard(ui.query) },
-                    onClear = viewModel::clearQuery,
+                    onClear = clearAndFocusSearch,
+                    onLongClear = clearAllToHome,
+                    onRequestFocus = {
+                        searchFocusRequester.requestFocus()
+                        keyboard?.show()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .liquidGlass(backdrop, glassSearchStyle),
@@ -373,16 +604,26 @@ fun LookupScreen(
 
 @Composable
 private fun FloatingSearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
+    value: TextFieldValue,
+    focusRequester: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit,
+    onValueChange: (TextFieldValue) -> Unit,
     onSubmit: () -> Unit,
     onClear: () -> Unit,
+    onLongClear: () -> Unit,
+    onRequestFocus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .height(54.dp)
-            .padding(horizontal = 16.dp),
+            .clip(RoundedCornerShape(28.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onRequestFocus,
+            )
+            .padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -393,28 +634,49 @@ private fun FloatingSearchField(
             modifier = Modifier.size(21.dp),
         )
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) {
+            if (value.text.isEmpty()) {
                 Text(
                     text = stringResource(R.string.search_placeholder),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
+                value = value,
+                onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                    imeAction = ImeAction.Search,
+                ),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { onFocusChanged(it.isFocused) },
             )
         }
-        if (query.isNotEmpty()) {
-            IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {
+        if (value.text.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .combinedClickable(
+                        role = Role.Button,
+                        onClickLabel = "清除输入",
+                        onLongClickLabel = "清空并返回首页",
+                        onClick = onClear,
+                        onLongClick = onLongClear,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
                     contentDescription = "清除输入",
@@ -428,9 +690,15 @@ private fun FloatingSearchField(
 
 @Composable
 private fun SuggestionCard(
+    query: String,
     suggestions: List<DictSuggestion>,
+    reverseOrder: Boolean,
     onPick: (String) -> Unit,
 ) {
+    val cleanQuery = query.trim()
+    val highlightColor = MaterialTheme.colorScheme.primary
+    val baseColor = MaterialTheme.colorScheme.onSurface
+
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -440,36 +708,68 @@ private fun SuggestionCard(
             .fillMaxWidth()
             .heightIn(max = 276.dp),
     ) {
-        LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
-            itemsIndexed(suggestions, key = { _, item -> item.word }) { idx, item ->
-                if (idx > 0) GroupDivider(start = 16.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPick(item.word) }
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = item.word,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (item.brief.isNotBlank()) {
+        LazyColumn(
+            reverseLayout = reverseOrder,
+            contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+            itemsIndexed(
+                items = suggestions,
+                key = { _, item -> item.word },
+                contentType = { _, _ -> "suggestion" },
+            ) { idx, item ->
+                Column {
+                    if (idx > 0 && !reverseOrder) GroupDivider(start = 16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(item.word) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val wordText = remember(item.word, cleanQuery, highlightColor, baseColor) {
+                            highlightPrefix(item.word, cleanQuery, highlightColor, baseColor)
+                        }
                         Text(
-                            text = item.brief,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = wordText,
+                            style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
                         )
+                        if (item.brief.isNotBlank()) {
+                            Text(
+                                text = item.brief,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
+                    if (idx > 0 && reverseOrder) GroupDivider(start = 16.dp)
                 }
             }
+        }
+    }
+}
+
+private fun highlightPrefix(
+    word: String,
+    prefix: String,
+    highlightColor: Color,
+    baseColor: Color,
+) = buildAnnotatedString {
+    if (prefix.isNotEmpty() && word.startsWith(prefix, ignoreCase = true)) {
+        withStyle(SpanStyle(color = highlightColor, fontWeight = FontWeight.SemiBold)) {
+            append(word.substring(0, prefix.length))
+        }
+        withStyle(SpanStyle(color = baseColor)) {
+            append(word.substring(prefix.length))
+        }
+    } else {
+        withStyle(SpanStyle(color = baseColor)) {
+            append(word)
         }
     }
 }
@@ -477,17 +777,21 @@ private fun SuggestionCard(
 @Composable
 private fun IdleLookupContent(
     history: List<HistoryItem>,
+    historyLoaded: Boolean,
+    savedNorms: Set<String>,
     dictLabel: String?,
     onSelectWord: (String) -> Unit,
+    onOpenAllHistory: () -> Unit,
     onRandom: () -> Unit,
-    topPadding: androidx.compose.ui.unit.Dp,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    topPadding: Dp,
+    bottomPadding: Dp,
+    bottomInsets: WindowInsets,
 ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .windowInsetsPadding(bottomInsets),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -496,7 +800,7 @@ private fun IdleLookupContent(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "header-meta") {
+        item(key = "header-meta", contentType = "meta") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -515,7 +819,7 @@ private fun IdleLookupContent(
                         .clickable(onClick = onRandom),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -535,66 +839,108 @@ private fun IdleLookupContent(
             }
         }
 
-        if (history.isEmpty()) {
-            item(key = "idle-empty") {
-                Spacer(Modifier.height(48.dp))
-                EmptyHint(
-                    icon = Icons.Outlined.Search,
-                    title = "输入任意单词或短语",
-                    subtitle = "离线亚毫秒检索，零等待直出释义与词频；在任意应用选中文字也可点「Mora 查词」悬浮瞬查。",
-                    actionLabel = stringResource(R.string.action_random_word),
-                    onAction = onRandom,
-                )
+        when {
+            history.isEmpty() && !historyLoaded -> {
+                // 首次安装尚无快照时留白等待 1~2ms 数据库读完，避免闪现空态后再跳变
+                item(key = "idle-loading", contentType = "spacer") {
+                    Spacer(Modifier.height(12.dp))
+                }
             }
-        } else {
-            item(key = "recent-title") {
-                EditorialSectionHeader(title = "最近查询")
+
+            history.isEmpty() -> {
+                item(key = "idle-empty", contentType = "empty") {
+                    Spacer(Modifier.height(48.dp))
+                    EmptyHint(
+                        icon = Icons.Outlined.Search,
+                        title = "输入英文单词、短语或中文",
+                        subtitle = "离线亚毫秒检索，零等待直出释义与词频；在任意应用选中文字也可点「Mora 查词」悬浮瞬查。",
+                        actionLabel = stringResource(R.string.action_random_word),
+                        onAction = onRandom,
+                    )
+                }
             }
-            item(key = "recent-list") {
-                GroupSurface {
-                    history.take(15).forEachIndexed { idx, item ->
-                        if (idx > 0) GroupDivider(start = 48.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectWord(item.word) }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                modifier = Modifier.size(18.dp),
+
+            else -> {
+                item(key = "recent-title", contentType = "section-header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        EditorialSectionHeader(title = "最近查询")
+                        if (history.size > 15) {
+                            Text(
+                                text = "查看全部",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onOpenAllHistory)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                        }
+                    }
+                }
+                item(key = "recent-list", contentType = "recent-group") {
+                    GroupSurface {
+                        history.take(15).forEachIndexed { idx, item ->
+                            if (idx > 0) GroupDivider(start = 48.dp)
+                            val isSaved = item.norm in savedNorms
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectWord(item.word) }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    text = item.word,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                if (item.brief.isNotBlank()) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = item.word,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (isSaved) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Bookmark,
+                                                contentDescription = "已收藏",
+                                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                        }
+                                    }
+                                    if (item.brief.isNotBlank()) {
+                                        Text(
+                                            text = item.brief,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (item.count > 1) {
                                     Text(
-                                        text = item.brief,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = "×${item.count}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                     )
                                 }
-                            }
-                            if (item.count > 1) {
-                                Text(
-                                    text = "×${item.count}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                )
                             }
                         }
                     }
@@ -609,14 +955,16 @@ private fun MissedLookupContent(
     query: String,
     suggestions: List<DictSuggestion>,
     onSelectWord: (String) -> Unit,
-    topPadding: androidx.compose.ui.unit.Dp,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    topPadding: Dp,
+    bottomPadding: Dp,
+    bottomInsets: WindowInsets,
 ) {
+    val isChinese = remember(query) { WordNormalizer.containsHan(query) }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .windowInsetsPadding(bottomInsets),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -625,22 +973,30 @@ private fun MissedLookupContent(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        item {
+        item(key = "missed-hint", contentType = "empty") {
             EmptyHint(
                 icon = Icons.Outlined.SearchOff,
-                title = "未收录 “$query”",
+                title = if (isChinese && suggestions.isNotEmpty()) {
+                    "“$query” 的相关英文词条"
+                } else {
+                    "未收录 “$query”"
+                },
                 subtitle = if (suggestions.isNotEmpty()) {
-                    "可以看看下面相近拼写的词条"
+                    if (isChinese) "点击下方任意词条查看完整释义与词频" else "可以看看下面相近拼写的词条"
                 } else {
                     "如为冷门专业词，可在「偏好与词库」中导入完整 437 万词库"
                 },
             )
         }
         if (suggestions.isNotEmpty()) {
-            item {
-                EditorialSectionHeader(title = "相近词条")
+            item(key = "missed-header", contentType = "section-header") {
+                EditorialSectionHeader(title = if (isChinese) "中文反查结果" else "相近词条")
             }
-            items(suggestions, key = { it.word }) { item ->
+            items(
+                items = suggestions,
+                key = { it.word },
+                contentType = { "missed-suggestion" },
+            ) { item ->
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,

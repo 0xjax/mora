@@ -18,7 +18,9 @@ data class LookupUiState(
     val query: String = "",
     val suggestions: List<DictSuggestion> = emptyList(),
     val result: LookupResult? = null,
+    val resultVersion: Long = 0L,
     val stackDepth: Int = 0,
+    val previousWord: String? = null,
     val statusNotice: String? = null,
 )
 
@@ -33,19 +35,21 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
     val dictMeta = deps.dictionaryEngine.meta
     val isFullEdition = deps.dictionaryEngine.isFullEdition
     val history = deps.userDatabase.history
+    val historyLoaded = deps.userDatabase.historyLoaded
     val savedWords = deps.userDatabase.savedWords
     val settings = deps.settingsStore.state
-    val playingAccent = deps.pronunciationPlayer.playingAccent
+    val pronunciationState = deps.pronunciationPlayer.state
 
     private val wordStack = ArrayDeque<String>()
     private var suggestJob: Job? = null
     private var lookupJob: Job? = null
+    private var resultSeq: Long = 0L
 
     init {
-        viewModelScope.launch {
-            deps.dictionaryEngine.warmUp()
-            deps.userDatabase.warmUp()
-        }
+        // 并发兜底预热（Application.onCreate 已提前触发，此处保证进程恢复等边缘场景也互不串行阻塞）
+        deps.startBackgroundWarmUp()
+        viewModelScope.launch { deps.userDatabase.warmUpIfNeeded() }
+        viewModelScope.launch { deps.dictionaryEngine.warmUp() }
     }
 
     fun onQueryChange(input: String) {
@@ -80,13 +84,17 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
             query = clean,
             suggestions = emptyList(),
             stackDepth = wordStack.size,
+            previousWord = wordStack.lastOrNull(),
         )
 
         lookupJob = viewModelScope.launch {
             val res = deps.dictionaryEngine.lookup(clean)
+            val version = ++resultSeq
             _uiState.value = _uiState.value.copy(
                 result = res,
+                resultVersion = version,
                 stackDepth = wordStack.size,
+                previousWord = wordStack.lastOrNull(),
             )
 
             val first = res.entries.firstOrNull()
@@ -113,6 +121,13 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
         return false
     }
 
+    fun dismissSuggestions() {
+        suggestJob?.cancel()
+        if (_uiState.value.suggestions.isNotEmpty()) {
+            _uiState.value = _uiState.value.copy(suggestions = emptyList())
+        }
+    }
+
     fun clearQuery() {
         suggestJob?.cancel()
         _uiState.value = _uiState.value.copy(query = "", suggestions = emptyList())
@@ -122,6 +137,7 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
         suggestJob?.cancel()
         lookupJob?.cancel()
         wordStack.clear()
+        deps.pronunciationPlayer.stop()
         _uiState.value = LookupUiState()
     }
 
@@ -132,8 +148,8 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
         }
     }
 
-    fun pronounce(word: String, accent: PronAccent) {
-        deps.pronunciationPlayer.speak(word, accent)
+    fun pronounce(word: String, accent: PronAccent, slow: Boolean = false) {
+        deps.pronunciationPlayer.speak(word, accent, slow = slow)
     }
 
     fun toggleFavorite(entry: DictEntry) {
@@ -154,9 +170,15 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
 
     fun saveNote(word: String, note: String) {
         viewModelScope.launch {
-            val brief = _uiState.value.result?.entries?.firstOrNull()?.brief.orEmpty()
+            val brief = _uiState.value.result?.entries?.firstOrNull {
+                it.word.equals(word, ignoreCase = true)
+            }?.brief ?: _uiState.value.result?.entries?.firstOrNull()?.brief.orEmpty()
             deps.userDatabase.upsertSaved(word = word, brief = brief, note = note, eudicSynced = false)
-            val token = deps.tokenStore.loadToken() ?: return@launch
+            val token = deps.tokenStore.loadToken()
+            if (token == null) {
+                setNotice(if (note.isBlank()) "已清空笔记" else "笔记已保存")
+                return@launch
+            }
             val catId = deps.settingsStore.current().eudicCategoryId
             deps.eudicClient.addWords(token, catId, listOf(word))
             val res = deps.eudicClient.saveNote(token, word, note)
@@ -166,6 +188,12 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
             } else {
                 setNotice("已存本地（欧路同步失败）")
             }
+        }
+    }
+
+    fun removeHistory(norm: String) {
+        viewModelScope.launch {
+            deps.userDatabase.removeHistory(norm)
         }
     }
 

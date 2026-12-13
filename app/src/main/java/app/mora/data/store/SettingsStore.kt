@@ -23,6 +23,8 @@ data class MoraSettings(
     val pureBlack: Boolean = false,
     val primaryAccent: PronAccent = PronAccent.US,
     val autoPronounce: Boolean = false,
+    val autoFocusSearch: Boolean = false,
+    val showLookupMetrics: Boolean = false,
     val searchBarPlacement: SearchBarPlacement = SearchBarPlacement.BOTTOM,
     val showExams: Boolean = true,
     val showSenseRatio: Boolean = true,
@@ -53,6 +55,8 @@ class SettingsStore(context: Context) {
             putBoolean(KEY_PURE_BLACK, next.pureBlack)
             putString(KEY_ACCENT, next.primaryAccent.name)
             putBoolean(KEY_AUTO_PRON, next.autoPronounce)
+            putBoolean(KEY_AUTO_FOCUS, next.autoFocusSearch)
+            putBoolean(KEY_SHOW_METRICS, next.showLookupMetrics)
             putString(KEY_SEARCH_POS, next.searchBarPlacement.name)
             putBoolean(KEY_SHOW_EXAMS, next.showExams)
             putBoolean(KEY_SHOW_RATIO, next.showSenseRatio)
@@ -70,6 +74,8 @@ class SettingsStore(context: Context) {
         pureBlack = prefs.getBoolean(KEY_PURE_BLACK, false),
         primaryAccent = enumOrDefault(prefs.getString(KEY_ACCENT, null), PronAccent.US),
         autoPronounce = prefs.getBoolean(KEY_AUTO_PRON, false),
+        autoFocusSearch = prefs.getBoolean(KEY_AUTO_FOCUS, false),
+        showLookupMetrics = prefs.getBoolean(KEY_SHOW_METRICS, false),
         searchBarPlacement = enumOrDefault(prefs.getString(KEY_SEARCH_POS, null), SearchBarPlacement.BOTTOM),
         showExams = prefs.getBoolean(KEY_SHOW_EXAMS, true),
         showSenseRatio = prefs.getBoolean(KEY_SHOW_RATIO, true),
@@ -90,6 +96,8 @@ class SettingsStore(context: Context) {
         const val KEY_PURE_BLACK = "pure_black"
         const val KEY_ACCENT = "primary_accent"
         const val KEY_AUTO_PRON = "auto_pronounce"
+        const val KEY_AUTO_FOCUS = "auto_focus_search"
+        const val KEY_SHOW_METRICS = "show_lookup_metrics"
         const val KEY_SEARCH_POS = "search_placement"
         const val KEY_SHOW_EXAMS = "show_exams"
         const val KEY_SHOW_RATIO = "show_ratio"

@@ -1,6 +1,7 @@
 package app.mora.data.store
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
@@ -10,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 
 data class HistoryItem(
@@ -38,20 +41,38 @@ data class SavedWord(
 class UserDatabase(context: Context) {
 
     private val dbFile = File(context.filesDir, "mora-user.db")
+    private val fastCache = context.getSharedPreferences(FAST_CACHE_PREFS, Context.MODE_PRIVATE)
     private val driver = BundledSQLiteDriver()
     private val lock = Any()
     private var connection: SQLiteConnection? = null
 
-    private val _history = MutableStateFlow<List<HistoryItem>>(emptyList())
+    @Volatile
+    private var warmedUp = false
+
+    private val initialSnapshot = readHistorySnapshot()
+
+    private val _history = MutableStateFlow<List<HistoryItem>>(initialSnapshot.orEmpty())
     val history: StateFlow<List<HistoryItem>> = _history.asStateFlow()
+
+    /** 标识历史数据是否已就绪（有首帧快照或数据库已读完），避免冷启首帧误闪空态。 */
+    private val _historyLoaded = MutableStateFlow(initialSnapshot != null)
+    val historyLoaded: StateFlow<Boolean> = _historyLoaded.asStateFlow()
 
     private val _savedWords = MutableStateFlow<List<SavedWord>>(emptyList())
     val savedWords: StateFlow<List<SavedWord>> = _savedWords.asStateFlow()
+
+    /** 幂等预热：已打开并加载过时直接返回，避免悬浮窗连查反复全表扫描。 */
+    suspend fun warmUpIfNeeded() {
+        if (warmedUp) return
+        warmUp()
+    }
 
     suspend fun warmUp() = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val conn = ensureOpenLocked()
             refreshLocked(conn)
+            warmedUp = true
+            _historyLoaded.value = true
         }
     }
 
@@ -274,6 +295,8 @@ class UserDatabase(context: Context) {
                 }
             }
         _history.value = list
+        _historyLoaded.value = true
+        writeHistorySnapshot(list)
     }
 
     private fun refreshSavedLocked(conn: SQLiteConnection) {
@@ -296,5 +319,48 @@ class UserDatabase(context: Context) {
             }
         }
         _savedWords.value = list
+    }
+
+    private fun readHistorySnapshot(): List<HistoryItem>? {
+        val raw = fastCache.getString(KEY_RECENT_HISTORY, null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<HistoryItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(
+                    HistoryItem(
+                        word = obj.getString("w"),
+                        norm = obj.getString("n"),
+                        brief = obj.optString("b", ""),
+                        count = obj.optInt("c", 1),
+                        updatedAt = obj.optLong("t", 0L),
+                    ),
+                )
+            }
+            list
+        }.getOrNull()
+    }
+
+    private fun writeHistorySnapshot(list: List<HistoryItem>) {
+        val arr = JSONArray()
+        list.take(SNAPSHOT_HISTORY_LIMIT).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("w", item.word)
+                    put("n", item.norm)
+                    put("b", item.brief)
+                    put("c", item.count)
+                    put("t", item.updatedAt)
+                },
+            )
+        }
+        fastCache.edit { putString(KEY_RECENT_HISTORY, arr.toString()) }
+    }
+
+    private companion object {
+        const val FAST_CACHE_PREFS = "mora:fast_cache"
+        const val KEY_RECENT_HISTORY = "recent_history_v1"
+        const val SNAPSHOT_HISTORY_LIMIT = 15
     }
 }

@@ -35,6 +35,9 @@ class TokenStore(context: Context) {
         return decrypt(stored)?.takeIf { it.isNotBlank() }
     }
 
+    /** 轻量检查是否存有密文，避免在 UI 组合首帧同步触发 Android Keystore Binder 解密。 */
+    fun hasStoredToken(): Boolean = !prefs.getString(KEY_TOKEN, null).isNullOrBlank()
+
     fun hasToken(): Boolean = !loadToken().isNullOrBlank()
 
     fun clear() {

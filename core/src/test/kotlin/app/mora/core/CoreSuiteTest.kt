@@ -53,6 +53,19 @@ class CoreSuiteTest {
 
         assertEquals(1, WordNormalizer.editDistance("serendipiti", "serendipity", 2))
         assertTrue(WordNormalizer.editDistance("hello", "world", 2) > 2)
+
+        // 发音缓存键必须保留词边界，避免短语与合成词碰撞
+        val keyTakeOff = WordNormalizer.audioCacheKey("take off")
+        val keyTakeoff = WordNormalizer.audioCacheKey("takeoff")
+        assertTrue(keyTakeOff.isNotEmpty() && keyTakeoff.isNotEmpty() && keyTakeOff != keyTakeoff)
+        assertEquals(keyTakeOff, WordNormalizer.audioCacheKey("  Take   Off "))
+
+        // 柱状图紧凑词频格式化与中文识别
+        assertEquals("999", WordNormalizer.formatCompactCount(999))
+        assertEquals("56.2k", WordNormalizer.formatCompactCount(56_221))
+        assertEquals("1.3M", WordNormalizer.formatCompactCount(1_250_000))
+        assertTrue(WordNormalizer.containsHan("妥协"))
+        assertTrue(!WordNormalizer.containsHan("serendipity"))
     }
 
     @Test

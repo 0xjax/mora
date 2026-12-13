@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Mora</string>
     <string name="overlay_action_label">Mora 查词</string>
-    <string name="search_placeholder">输入单词或短语…</string>
+    <string name="search_placeholder">输入单词、短语或中文…</string>
     <string name="common_retry">重试</string>
     <string name="common_cancel">取消</string>
     <string name="common_save">保存</string>
