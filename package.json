@@ -2,8 +2,7 @@
   "name": "mora",
   "private": true,
   "scripts": {
-    "dict:build": "bun scripts/dict/build-tld.ts",
-    "dict:core": "bun scripts/dict/build-tld.ts --core-only",
+    "dict:build": "bun scripts/dict/build-dictionary.ts",
     "dict:test": "bun test scripts/dict"
   }
 }

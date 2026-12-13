@@ -5,7 +5,6 @@
 #         .\scripts\build.ps1 run        （构建 + 装机 + 启动 MainActivity）
 #         .\scripts\build.ps1 release    （构建并归档 release APK，沿用 debug 签名）
 #         .\scripts\build.ps1 check      （核心/应用测试 + lint + debug 构建）
-#         .\scripts\build.ps1 push-dict  （将 .local\dict\tld-full.db 推入设备应用目录）
 #         .\scripts\build.ps1 preview    （渲染 Compose Preview 到 .local\previews）
 #         .\scripts\build.ps1 analyze    （构建并分析 debug APK）
 #         .\scripts\build.ps1 analyze-release（构建并分析 release APK）
@@ -50,7 +49,7 @@ if ($env:MORA_NO_DAEMON -eq '1') { $gradleArgs += '--no-daemon' }
 
 $avd = 'medium_phone'
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
-$deviceTasks = @('emulator', 'install', 'run', 'push-dict', 'layout', 'screen', 'tap', 'text', 'trace', 'heapdump', 'hub')
+$deviceTasks = @('emulator', 'install', 'run', 'layout', 'screen', 'tap', 'text', 'trace', 'heapdump', 'hub')
 if ($Task -in $deviceTasks -and -not $env:ANDROID_SERIAL) {
     $avds = @(& $android --no-metrics emulator list)
     if ($LASTEXITCODE -ne 0) { throw '无法列出 Android 模拟器' }
@@ -87,13 +86,6 @@ try {
         "run"     { & $android --no-metrics run :app@debug @deviceArgs --use-delta-install=true -- @gradleArgs }
         "release" { & $android --no-metrics build :app@release -- @gradleArgs }
         "check"   { & $android --no-metrics build :app@debug -- :core:test :app:testDebugUnitTest :app:lintDebug @gradleArgs }
-        "push-dict" {
-            $fullDb = Join-Path $root '.local\dict\tld-full.db'
-            if (-not (Test-Path $fullDb)) { throw "未找到全量词库：$fullDb；请先执行 bun run dict:build" }
-            & $adb -s $env:ANDROID_SERIAL shell "mkdir -p /sdcard/Android/data/app.mora/files/dict"
-            & $adb -s $env:ANDROID_SERIAL push $fullDb /sdcard/Android/data/app.mora/files/dict/tld-full.db
-            if ($LASTEXITCODE -eq 0) { "Pushed full dictionary: $fullDb" }
-        }
         "analyze" {
             & $android --no-metrics build :app@debug -- @gradleArgs
             if ($LASTEXITCODE -ne 0) { throw "Android CLI 构建退出码 $LASTEXITCODE" }
@@ -169,7 +161,7 @@ try {
     } else {
         Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
     }
-    $noApkTasks = @('preview', 'describe', 'emulator', 'push-dict', 'layout', 'screen', 'tap', 'text', 'trace', 'heapdump', 'hub')
+    $noApkTasks = @('preview', 'describe', 'emulator', 'layout', 'screen', 'tap', 'text', 'trace', 'heapdump', 'hub')
     if ($Task -notin $noApkTasks -and (Test-Path $apk)) {
         "APK: $apk ($([math]::Round((Get-Item $apk).Length/1MB,2)) MB)"
     }
