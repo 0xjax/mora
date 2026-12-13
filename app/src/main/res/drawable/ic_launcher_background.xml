@@ -1,10 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#026B5E"
-        android:pathData="M0,0h108v108h-108z" />
+    <!-- 深矿青绿对角渐变底板，覆盖完整 108dp 画布以适配桌面视差位移 -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="100"
+                android:endY="100"
+                android:startX="8"
+                android:startY="8"
+                android:type="linear">
+                <item
+                    android:color="#FF057567"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF024D45"
+                    android:offset="0.55" />
+                <item
+                    android:color="#FF032B27"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 中上方柔和翡翠微光，烘托前景音标与音拍主标 -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="54"
+                android:centerY="46"
+                android:gradientRadius="42"
+                android:type="radial">
+                <item
+                    android:color="#3D38F5D7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#0038F5D7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

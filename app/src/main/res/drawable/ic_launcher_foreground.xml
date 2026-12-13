@@ -1,18 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 极简几何 M + 音拍圆点：位于安全区内，适配 Material You 单色层 -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M31,72V39L54,58L77,39V72"
-        android:strokeWidth="6.5"
-        android:strokeColor="#F4FBF9"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <path
-        android:fillColor="#7CFCE6"
-        android:pathData="M54,32m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+    <!-- Mora 音标与音拍主标（/ · ▬ /）：全部几何体位于 66dp 圆形安全区内 -->
+
+    <!-- 轻柔接触阴影，增强深底上的浮起层次 -->
+    <group android:translateY="1.8">
+        <path
+            android:fillColor="#2E001A17"
+            android:pathData="M35.51,36.36A3.4,3.4 0,0 1,42.09 38.04L33.49,71.64A3.4,3.4 0,0 1,26.91 69.96Z" />
+        <path
+            android:fillColor="#2E001A17"
+            android:pathData="M74.51,36.36A3.4,3.4 0,0 1,81.09 38.04L72.49,71.64A3.4,3.4 0,0 1,65.91 69.96Z" />
+        <path
+            android:fillColor="#2E001A17"
+            android:pathData="M45.3,49.2A4.8,4.8 0,1 1,45.3 58.8A4.8,4.8 0,1 1,45.3 49.2Z" />
+        <path
+            android:fillColor="#2E001A17"
+            android:pathData="M58.3,49.2H62.5A4.8,4.8 0,0 1,62.5 58.8H58.3A4.8,4.8 0,0 1,58.3 49.2Z" />
+    </group>
+
+    <!-- 左右国际音标斜杠 / / -->
+    <path android:pathData="M35.51,36.36A3.4,3.4 0,0 1,42.09 38.04L33.49,71.64A3.4,3.4 0,0 1,26.91 69.96Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="34.5"
+                android:endY="74"
+                android:startX="34.5"
+                android:startY="34"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFD4EEE9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M74.51,36.36A3.4,3.4 0,0 1,81.09 38.04L72.49,71.64A3.4,3.4 0,0 1,65.91 69.96Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="73.5"
+                android:endY="74"
+                android:startX="73.5"
+                android:startY="34"
+                android:type="linear">
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFD4EEE9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 中央 Mora 音拍节律：短拍圆点 + 长拍胶囊 -->
+    <path android:pathData="M45.3,49.2A4.8,4.8 0,1 1,45.3 58.8A4.8,4.8 0,1 1,45.3 49.2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="67"
+                android:endY="61"
+                android:startX="41"
+                android:startY="47"
+                android:type="linear">
+                <item
+                    android:color="#FF7EFFE9"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF1ED4B7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M58.3,49.2H62.5A4.8,4.8 0,0 1,62.5 58.8H58.3A4.8,4.8 0,0 1,58.3 49.2Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="67"
+                android:endY="61"
+                android:startX="41"
+                android:startY="47"
+                android:type="linear">
+                <item
+                    android:color="#FF7EFFE9"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF1ED4B7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>
