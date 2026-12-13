@@ -7,7 +7,7 @@
     android:layout_gravity="center_vertical"
     android:clipToOutline="true">
 
-    <!-- 90% 轻透胶囊底板，保留 Android 12+ Material You 动态色与壁纸呼吸感 -->
+    <!-- 90% 轻透胶囊底板，保留 Android 12+ Material You 动态色与系统展开/收回形变锚点 -->
     <ImageView
         android:id="@android:id/background"
         android:layout_width="match_parent"

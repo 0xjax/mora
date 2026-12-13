@@ -5,6 +5,7 @@ package app.mora
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -129,6 +130,13 @@ class LookupOverlayActivity : ComponentActivity() {
             return
         }
         selectionRequest.value = initial
+        if (initial.startInSearchMode) {
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE,
+            )
+        }
 
         blurController = OverlayBlurController(this).also { it.attach() }
 

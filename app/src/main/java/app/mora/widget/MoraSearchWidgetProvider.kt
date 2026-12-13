@@ -13,8 +13,8 @@ import app.mora.R
 
 /**
  * 桌面极简搜索框小组件（纯原生 RemoteViews + Material You 动态取色，90% 轻透底板）：
- *   - 点击药丸主体：浮出独立透明快捷查词窗并自动拉起键盘，不切走桌面、不打断主应用；
- *   - 点击骰子图标：直接在桌面壁纸上方浮出随机一词卡片（宽度收缩至 2×1 时自动隐藏）。
+ *   - 点击药丸主体：经系统原生形变动画直达独立极简快捷查词页并自动拉起键盘，不覆盖主应用阅读栈；
+ *   - 点击骰子图标：直达快捷查词页并随机展示一词（宽度收缩至 2×1 时自动隐藏）。
  */
 class MoraSearchWidgetProvider : AppWidgetProvider() {
 
@@ -67,11 +67,7 @@ class MoraSearchWidgetProvider : AppWidgetProvider() {
     ): PendingIntent {
         val intent = Intent(context, QuickLookupActivity::class.java).apply {
             this.action = action
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
-            )
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         return PendingIntent.getActivity(
             context,

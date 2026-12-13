@@ -39,7 +39,7 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- 桌面搜索小组件与控制中心磁贴专用的独立透明瞬查窗：隔离任务栈、不打断主应用上下文。 -->
+        <!-- 桌面搜索小组件专用的独立不透明快捷查词页：顺应系统小组件展开/收回形变动画，隔离任务栈不覆盖主应用。 -->
         <activity
             android:name=".QuickLookupActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
@@ -47,7 +47,7 @@
             android:exported="false"
             android:launchMode="singleTask"
             android:taskAffinity="app.mora.quicklookup"
-            android:theme="@style/Theme.Mora.Overlay"
+            android:theme="@style/Theme.Mora"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- 跨应用划词瞬查透明底卡：在原阅读任务栈内 0ms 弹出原生释义，taskAffinity 置空避免拉起主应用。 -->
