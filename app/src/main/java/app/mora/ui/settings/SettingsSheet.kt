@@ -65,6 +65,7 @@ import app.mora.core.eudic.EudicCategory
 import app.mora.data.LocalAppDependencies
 import app.mora.data.store.ColorSource
 import app.mora.data.store.PronAccent
+import app.mora.data.store.RandomWordRange
 import app.mora.data.store.SearchBarPlacement
 import app.mora.data.store.ThemeMode
 import app.mora.ui.components.EditorialSectionHeader
@@ -255,7 +256,30 @@ fun SettingsSheet(
                 }
             }
 
-            // 3. 欧路官方 OpenAPI 同步
+            // 3. 随机词范围
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EditorialSectionHeader("随机词范围")
+                Column(verticalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                    ConnectedSingleChoiceRow(
+                        options = listOf(
+                            RandomWordRange.HIGH_FREQUENCY to "前 2 千",
+                            RandomWordRange.COMMON to "前 5 千",
+                        ),
+                        selected = settings.randomWordRange,
+                        onSelect = { range -> deps.settingsStore.update { it.copy(randomWordRange = range) } },
+                    )
+                    ConnectedSingleChoiceRow(
+                        options = listOf(
+                            RandomWordRange.EXTENDED to "前 1.2 万",
+                            RandomWordRange.ALL to "全部词条",
+                        ),
+                        selected = settings.randomWordRange,
+                        onSelect = { range -> deps.settingsStore.update { it.copy(randomWordRange = range) } },
+                    )
+                }
+            }
+
+            // 4. 欧路官方 OpenAPI 同步
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorialSectionHeader("欧路官方 OpenAPI 同步")
                 GroupSurface {
@@ -332,7 +356,7 @@ fun SettingsSheet(
                 }
             }
 
-            // 4. 离线词库包管理
+            // 5. 离线词库包管理
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorialSectionHeader("本地词库")
                 GroupSurface {
@@ -377,7 +401,7 @@ fun SettingsSheet(
                 }
             }
 
-            // 5. 外观主题
+            // 6. 外观主题
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorialSectionHeader("外观与主题色")
                 ConnectedSingleChoiceRow(

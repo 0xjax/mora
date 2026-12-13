@@ -360,12 +360,15 @@ private fun QuickLookupScreen(
         }
     }
 
-    fun lookupRandomWord(pushStack: Boolean) {
+    fun lookupRandomWord() {
         keyboard?.hide()
         focusManager.clearFocus()
         scope.launch {
-            val picked = deps.dictionaryEngine.randomWord() ?: return@launch
-            executeLookup(picked, pushStack = pushStack)
+            val picked = deps.dictionaryEngine.randomWord(
+                maxRank = deps.settingsStore.current().randomWordRange.maxRank,
+            ) ?: return@launch
+            stack.clear()
+            executeLookup(picked, pushStack = false)
         }
     }
 
@@ -437,7 +440,9 @@ private fun QuickLookupScreen(
                 textFieldValue = TextFieldValue("")
                 keyboard?.hide()
                 focusManager.clearFocus()
-                val picked = deps.dictionaryEngine.randomWord()
+                val picked = deps.dictionaryEngine.randomWord(
+                    maxRank = deps.settingsStore.current().randomWordRange.maxRank,
+                )
                 if (picked != null) {
                     executeLookup(picked, pushStack = false)
                 }
@@ -547,7 +552,7 @@ private fun QuickLookupScreen(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { lookupRandomWord(pushStack = result != null) },
+                            onClick = { lookupRandomWord() },
                             modifier = Modifier.size(42.dp),
                         ) {
                             Icon(
@@ -624,7 +629,7 @@ private fun QuickLookupScreen(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(
-                        onClick = { lookupRandomWord(pushStack = result != null) },
+                        onClick = { lookupRandomWord() },
                         modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
@@ -727,7 +732,7 @@ private fun QuickLookupScreen(
                                 executeLookup(clip, pushStack = false)
                             },
                             onDismissClipboard = onDismissClipboardCandidate,
-                            onRandom = { lookupRandomWord(pushStack = false) },
+                            onRandom = { lookupRandomWord() },
                         )
                     }
                 }

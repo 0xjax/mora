@@ -17,6 +17,13 @@ enum class PronAccent(val code: String, val label: String) {
 
 enum class SearchBarPlacement { BOTTOM, TOP }
 
+enum class RandomWordRange(val maxRank: Int?) {
+    HIGH_FREQUENCY(2_000),
+    COMMON(5_000),
+    EXTENDED(12_000),
+    ALL(null),
+}
+
 data class MoraSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val colorSource: ColorSource = ColorSource.TEAL,
@@ -27,6 +34,7 @@ data class MoraSettings(
     val clipboardQuickLookup: Boolean = true,
     val showLookupMetrics: Boolean = false,
     val searchBarPlacement: SearchBarPlacement = SearchBarPlacement.BOTTOM,
+    val randomWordRange: RandomWordRange = RandomWordRange.EXTENDED,
     val showExams: Boolean = true,
     val showSenseRatio: Boolean = true,
     val showCoca: Boolean = true,
@@ -60,6 +68,7 @@ class SettingsStore(context: Context) {
             putBoolean(KEY_CLIPBOARD_QUICK, next.clipboardQuickLookup)
             putBoolean(KEY_SHOW_METRICS, next.showLookupMetrics)
             putString(KEY_SEARCH_POS, next.searchBarPlacement.name)
+            putString(KEY_RANDOM_RANGE, next.randomWordRange.name)
             putBoolean(KEY_SHOW_EXAMS, next.showExams)
             putBoolean(KEY_SHOW_RATIO, next.showSenseRatio)
             putBoolean(KEY_SHOW_COCA, next.showCoca)
@@ -80,6 +89,7 @@ class SettingsStore(context: Context) {
         clipboardQuickLookup = prefs.getBoolean(KEY_CLIPBOARD_QUICK, true),
         showLookupMetrics = prefs.getBoolean(KEY_SHOW_METRICS, false),
         searchBarPlacement = enumOrDefault(prefs.getString(KEY_SEARCH_POS, null), SearchBarPlacement.BOTTOM),
+        randomWordRange = enumOrDefault(prefs.getString(KEY_RANDOM_RANGE, null), RandomWordRange.EXTENDED),
         showExams = prefs.getBoolean(KEY_SHOW_EXAMS, true),
         showSenseRatio = prefs.getBoolean(KEY_SHOW_RATIO, true),
         showCoca = prefs.getBoolean(KEY_SHOW_COCA, true),
@@ -103,6 +113,7 @@ class SettingsStore(context: Context) {
         const val KEY_CLIPBOARD_QUICK = "clipboard_quick_lookup"
         const val KEY_SHOW_METRICS = "show_lookup_metrics"
         const val KEY_SEARCH_POS = "search_placement"
+        const val KEY_RANDOM_RANGE = "random_word_range"
         const val KEY_SHOW_EXAMS = "show_exams"
         const val KEY_SHOW_RATIO = "show_ratio"
         const val KEY_SHOW_COCA = "show_coca"

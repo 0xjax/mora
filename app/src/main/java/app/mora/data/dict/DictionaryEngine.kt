@@ -158,12 +158,17 @@ class DictionaryEngine(private val context: Context) {
         }
     }
 
-    /** 随机抽一个常见高频词，用于空态探索。 */
-    suspend fun randomWord(): String? = withContext(Dispatchers.IO) {
+    /** 在指定词频排名范围内随机抽词，用于空态探索。 */
+    suspend fun randomWord(maxRank: Int?): String? = withContext(Dispatchers.IO) {
         val conn = ensureOpen() ?: return@withContext null
         synchronized(dbLock) {
-            val sql = "SELECT key FROM keys WHERE rank <= 12000 ORDER BY RANDOM() LIMIT 1"
+            val sql = if (maxRank == null) {
+                "SELECT key FROM keys ORDER BY RANDOM() LIMIT 1"
+            } else {
+                "SELECT key FROM keys WHERE rank <= ? ORDER BY RANDOM() LIMIT 1"
+            }
             conn.prepare(sql).use { stmt ->
+                if (maxRank != null) stmt.bindLong(1, maxRank.toLong())
                 if (stmt.step()) stmt.getText(0) else null
             }
         }

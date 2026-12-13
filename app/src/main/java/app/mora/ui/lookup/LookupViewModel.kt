@@ -143,8 +143,11 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
 
     fun lookupRandom() {
         viewModelScope.launch {
-            val word = deps.dictionaryEngine.randomWord() ?: return@launch
-            submitQuery(word, pushStack = true)
+            val word = deps.dictionaryEngine.randomWord(
+                maxRank = deps.settingsStore.current().randomWordRange.maxRank,
+            ) ?: return@launch
+            wordStack.clear()
+            submitQuery(word, pushStack = false)
         }
     }
 
