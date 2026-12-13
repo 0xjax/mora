@@ -46,11 +46,12 @@ class MoraSearchWidgetProvider : AppWidgetProvider() {
         options: Bundle?,
     ) {
         val views = RemoteViews(context.packageName, R.layout.widget_search_bar)
-        val minWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
+        val minWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280) ?: 280
         views.setViewVisibility(R.id.widget_btn_random, if (minWidthDp >= 210) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_btn_clipboard, if (minWidthDp >= 150) View.VISIBLE else View.GONE)
 
         views.setOnClickPendingIntent(
-            R.id.widget_search_pill,
+            R.id.widget_pill_root,
             launchMainPendingIntent(context, MainActivity.ACTION_QUICK_SEARCH, REQ_SEARCH),
         )
         views.setOnClickPendingIntent(

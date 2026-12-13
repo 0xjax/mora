@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_bg">#1C201F</color>
-    <color name="widget_border">#3E4947</color>
-    <color name="widget_text">#BCC9C6</color>
-    <color name="widget_accent">#029584</color>
-    <color name="widget_action_bg">#272B2A</color>
+    <color name="widget_bg">#313537</color>
+    <color name="widget_text">#9EA9A7</color>
+    <color name="widget_brand_primary">#4EDBC7</color>
+    <color name="widget_accent">#4EDBC7</color>
+    <color name="widget_icon_secondary">#E3E8E6</color>
+    <color name="widget_ripple">#26FFFFFF</color>
 </resources>

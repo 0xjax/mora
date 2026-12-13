@@ -16,8 +16,7 @@
     <string name="action_sync_eudic">同步欧路</string>
     <string name="tune_title">偏好与词库</string>
     <string name="widget_search_label">Mora 搜索框</string>
-    <string name="widget_search_hint">Mora · 离线查词</string>
-    <string name="widget_search_desc">在桌面一键直达 Mora 离线词典，支持剪贴板瞬查与随机一词</string>
+    <string name="widget_search_hint">查词</string>
     <string name="widget_action_clipboard">查剪贴板</string>
     <string name="qs_tile_label">Mora 瞬查</string>
     <string name="shortcut_search_short">立即查词</string>

@@ -1,60 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root"
+<!-- 根视图固定 48dp 垂直居中（与 Google / 欧路搜索框一致，避免 match_parent 根容器被误判为卡片） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_pill_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingHorizontal="6dp"
-    android:paddingVertical="4dp">
+    android:layout_height="48dp"
+    android:layout_gravity="center_vertical"
+    android:clipToOutline="true">
+
+    <!-- 94% 轻透胶囊底板，保留 Android 12+ Material You 动态色与系统启动形变锚点 -->
+    <ImageView
+        android:id="@android:id/background"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.94"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_search_bg" />
 
     <LinearLayout
-        android:id="@+id/widget_search_pill"
         android:layout_width="match_parent"
-        android:layout_height="52dp"
-        android:background="@drawable/widget_search_bg"
+        android:layout_height="match_parent"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="8dp">
+        android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="21dp"
-            android:layout_height="21dp"
+            android:id="@+id/widget_brand_icon"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="@null"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_search" />
 
         <TextView
             android:id="@+id/widget_search_label"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:letterSpacing="0.02"
             android:maxLines="1"
+            android:paddingStart="2dp"
+            android:paddingEnd="4dp"
             android:text="@string/widget_search_hint"
             android:textColor="@color/widget_text"
             android:textSize="15sp" />
 
         <ImageButton
             android:id="@+id/widget_btn_clipboard"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="4dp"
-            android:background="@drawable/widget_action_bg"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/widget_icon_ripple"
             android:contentDescription="@string/widget_action_clipboard"
-            android:padding="8dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_clipboard" />
 
         <ImageButton
             android:id="@+id/widget_btn_random"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/widget_action_bg"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/widget_icon_ripple"
             android:contentDescription="@string/action_random_word"
-            android:padding="8dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_random" />
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

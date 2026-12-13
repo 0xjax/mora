@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="52dp"
+    android:viewportWidth="320"
+    android:viewportHeight="52">
+    <!-- 4×1 胶囊主体预览（自动适配深浅色主题） -->
+    <path
+        android:fillAlpha="0.94"
+        android:fillColor="@color/widget_bg"
+        android:pathData="M26,2H294A24,24 0,0 1,318 26A24,24 0,0 1,294 50H26A24,24 0,0 1,2 26A24,24 0,0 1,26 2Z" />
+    <!-- 左侧圆角青绿色搜索镜 -->
+    <group
+        android:translateX="14"
+        android:translateY="14">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M10.5,4.3a6.2,6.2 0,1 0,0 12.4a6.2,6.2 0,1 0,0 -12.4z"
+            android:strokeWidth="2.3"
+            android:strokeColor="@color/widget_brand_primary"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M15.0,15.0L20.2,20.2"
+            android:strokeWidth="2.3"
+            android:strokeColor="@color/widget_brand_primary"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <!-- 中间柔和提示条占位 -->
+    <path
+        android:fillAlpha="0.32"
+        android:fillColor="@color/widget_text"
+        android:pathData="M56,22H106A4,4 0,0 1,110 26A4,4 0,0 1,106 30H56A4,4 0,0 1,52 26A4,4 0,0 1,56 22Z" />
+    <!-- 右侧剪贴板图标 -->
+    <group
+        android:translateX="234"
+        android:translateY="14">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M8.5,5H7Q4.5,5 4.5,7.5V18Q4.5,20.5 7,20.5H17Q19.5,20.5 19.5,18V7.5Q19.5,5 17,5H15.5"
+            android:strokeWidth="2"
+            android:strokeColor="@color/widget_icon_secondary"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M10,3.2H14Q15.5,3.2 15.5,4.85Q15.5,6.5 14,6.5H10Q8.5,6.5 8.5,4.85Q8.5,3.2 10,3.2Z"
+            android:strokeWidth="1.9"
+            android:strokeColor="@color/widget_icon_secondary"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+    <!-- 右侧随机词骰子图标 -->
+    <group
+        android:translateX="282"
+        android:translateY="14">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M8,4H16Q20,4 20,8V16Q20,20 16,20H8Q4,20 4,16V8Q4,4 8,4Z"
+            android:strokeWidth="2"
+            android:strokeColor="@color/widget_icon_secondary"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="@color/widget_icon_secondary"
+            android:pathData="M8.5,8.5m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0" />
+        <path
+            android:fillColor="@color/widget_icon_secondary"
+            android:pathData="M15.5,8.5m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0" />
+        <path
+            android:fillColor="@color/widget_icon_secondary"
+            android:pathData="M12,12m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0" />
+        <path
+            android:fillColor="@color/widget_icon_secondary"
+            android:pathData="M8.5,15.5m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0" />
+        <path
+            android:fillColor="@color/widget_icon_secondary"
+            android:pathData="M15.5,15.5m-1.3,0a1.3,1.3 0,1 1,2.6 0a1.3,1.3 0,1 1,-2.6 0" />
+    </group>
+</vector>
