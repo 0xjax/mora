@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "dict:build": "bun scripts/dict/build-dictionary.ts",
-    "dict:test": "bun test scripts/dict"
+    "dict:test": "bun test scripts/dict",
+    "theme:build": "bun scripts/gen-theme.ts"
   }
 }

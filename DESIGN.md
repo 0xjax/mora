@@ -5,7 +5,7 @@
 - **定位**：极简、克制、亚毫秒级离线查词的 Android 个人词典（`app.mora`），服务日常学习与快速理解。
 - **核心体验目标**：彻底消除传统 MDX 网页词典的初始化延时、样式闪烁（FOUC）与布局跳动（CLS）；所有词典内容在离线编译期结构化，端侧纯 Jetpack Compose 首帧即终态。
 - **品牌气质**：直接 · 克制 · 顺手。零广告、零开屏、零强迫打卡与学习分数、零冗余 Tab。
-- **默认主题**：Material 3 Expressive，默认青绿（Teal）柔和学术色板，支持 5 套静态色板 + Android 12+ 壁纸取色 + OLED 纯黑模式，深浅色全适配。
+- **默认主题**：Material 3 Expressive（OKLCH 稳色相 + 精确 CIE `L*` 音调阶梯，由 `scripts/gen-theme.ts` 生成完整 47 色角色含 `*Fixed` 12 槽位），默认 **矿青（Mineral Teal，h=181°）** 学术词典色板，深色 `primary` 走标准 Tone 80 配深色 `onPrimary`（对比度 ≥ 7.7:1），支持 5 套静态色板（矿青 / 靛墨 / 书琥 / 印绯 / 研紫）+ Android 12+ 壁纸取色 + OLED 纯黑模式，深浅色全适配。
 
 ## Design Principles
 

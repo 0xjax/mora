@@ -406,11 +406,11 @@ fun SettingsSheet(
                 val colorOptions = remember {
                     buildList {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(ColorSource.WALLPAPER to "壁纸取色")
-                        add(ColorSource.TEAL to "青绿")
-                        add(ColorSource.BLUE to "蔚蓝")
-                        add(ColorSource.BRAND to "玫瑰")
-                        add(ColorSource.VIOLET to "暮紫")
-                        add(ColorSource.AMBER to "琥珀")
+                        add(ColorSource.TEAL to "矿青")
+                        add(ColorSource.BLUE to "靛墨")
+                        add(ColorSource.AMBER to "书琥")
+                        add(ColorSource.BRAND to "印绯")
+                        add(ColorSource.VIOLET to "研紫")
                     }
                 }
                 FlowRow(

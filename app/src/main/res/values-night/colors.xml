@@ -2,8 +2,8 @@
 <resources>
     <color name="widget_bg">#313537</color>
     <color name="widget_text">#9EA9A7</color>
-    <color name="widget_brand_primary">#4EDBC7</color>
-    <color name="widget_accent">#4EDBC7</color>
+    <color name="widget_brand_primary">#8FD3C6</color>
+    <color name="widget_accent">#8FD3C6</color>
     <color name="widget_icon_secondary">#E3E8E6</color>
     <color name="widget_ripple">#26FFFFFF</color>
 </resources>
