@@ -41,6 +41,7 @@ bun run dict:build                  # 全量编译 TLD.mdx -> core DB + .local/d
   - 原始 `.mdx` 与编译产物 `tld-core.db` / `tld-full.db` 不入 Git。
   - 欧路词典同步只走官方 OpenAPI（`https://api.frdic.com/api/open/v1`），Token 经 Android Keystore AES-GCM 加密存储，禁止写入日志、提交或明文导出。
 - **构建与验收流程**：
-  - 修改后先执行 `.\scripts\build.ps1`；未指定安装目标时构建后询问模拟器还是真机，禁止自动启动模拟器。
+  - 修改后先执行 `.\scripts\build.ps1`；未指定安装目标时构建后询问模拟器还是真机，禁止自动启动模拟器；明确目标后再 `install/run`（真机设 `ANDROID_SERIAL`）。
+  - `check` 与提交解耦：未经明确要求禁止运行测试、`check` 或自动化实测；仅在要求完整验证或发布前执行一次，普通 UI 调整、局部修复与连续修正不执行。
   - 未经用户明确要求，构建装机后禁止点击、截屏、dump UI 或抓日志。
   - 注释用中文，标签仅用 `CRITICAL` / `WARNING` / `TODO` / `NOTE`；提交信息遵循英文 Conventional Commits。
