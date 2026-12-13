@@ -8,14 +8,13 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
-import app.mora.MainActivity
+import app.mora.QuickLookupActivity
 import app.mora.R
 
 /**
- * 桌面极简搜索框小组件（纯原生 RemoteViews + Material You 动态取色，零额外依赖）：
- *   - 点击药丸主体：直达 Mora 并自动聚焦拉起键盘；
- *   - 点击剪贴板图标：直查剪贴板词条；
- *   - 点击骰子图标：随便看一词（宽度收缩至 2×1 时自动隐藏次要按钮保持呼吸感）。
+ * 桌面极简搜索框小组件（纯原生 RemoteViews + Material You 动态取色，90% 轻透底板）：
+ *   - 点击药丸主体：浮出独立透明快捷查词窗并自动拉起键盘，不切走桌面、不打断主应用；
+ *   - 点击骰子图标：直接在桌面壁纸上方浮出随机一词卡片（宽度收缩至 2×1 时自动隐藏）。
  */
 class MoraSearchWidgetProvider : AppWidgetProvider() {
 
@@ -47,33 +46,32 @@ class MoraSearchWidgetProvider : AppWidgetProvider() {
     ) {
         val views = RemoteViews(context.packageName, R.layout.widget_search_bar)
         val minWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280) ?: 280
-        views.setViewVisibility(R.id.widget_btn_random, if (minWidthDp >= 210) View.VISIBLE else View.GONE)
-        views.setViewVisibility(R.id.widget_btn_clipboard, if (minWidthDp >= 150) View.VISIBLE else View.GONE)
+        views.setViewVisibility(R.id.widget_btn_random, if (minWidthDp >= 160) View.VISIBLE else View.GONE)
 
         views.setOnClickPendingIntent(
             R.id.widget_pill_root,
-            launchMainPendingIntent(context, MainActivity.ACTION_QUICK_SEARCH, REQ_SEARCH),
-        )
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_clipboard,
-            launchMainPendingIntent(context, MainActivity.ACTION_CLIPBOARD_LOOKUP, REQ_CLIPBOARD),
+            launchQuickLookupPendingIntent(context, QuickLookupActivity.ACTION_SEARCH, REQ_SEARCH),
         )
         views.setOnClickPendingIntent(
             R.id.widget_btn_random,
-            launchMainPendingIntent(context, MainActivity.ACTION_RANDOM_LOOKUP, REQ_RANDOM),
+            launchQuickLookupPendingIntent(context, QuickLookupActivity.ACTION_RANDOM, REQ_RANDOM),
         )
 
         manager.updateAppWidget(widgetId, views)
     }
 
-    private fun launchMainPendingIntent(
+    private fun launchQuickLookupPendingIntent(
         context: Context,
         action: String,
         requestCode: Int,
     ): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(context, QuickLookupActivity::class.java).apply {
             this.action = action
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
         }
         return PendingIntent.getActivity(
             context,
@@ -85,7 +83,6 @@ class MoraSearchWidgetProvider : AppWidgetProvider() {
 
     private companion object {
         const val REQ_SEARCH = 1001
-        const val REQ_CLIPBOARD = 1002
         const val REQ_RANDOM = 1003
     }
 }

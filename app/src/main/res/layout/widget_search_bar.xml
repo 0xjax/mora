@@ -7,12 +7,12 @@
     android:layout_gravity="center_vertical"
     android:clipToOutline="true">
 
-    <!-- 94% 轻透胶囊底板，保留 Android 12+ Material You 动态色与系统启动形变锚点 -->
+    <!-- 90% 轻透胶囊底板，保留 Android 12+ Material You 动态色与壁纸呼吸感 -->
     <ImageView
         android:id="@android:id/background"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:alpha="0.94"
+        android:alpha="0.90"
         android:contentDescription="@null"
         android:scaleType="fitXY"
         android:src="@drawable/widget_search_bg" />
@@ -42,20 +42,10 @@
             android:letterSpacing="0.02"
             android:maxLines="1"
             android:paddingStart="2dp"
-            android:paddingEnd="4dp"
+            android:paddingEnd="8dp"
             android:text="@string/widget_search_hint"
             android:textColor="@color/widget_text"
             android:textSize="15sp" />
-
-        <ImageButton
-            android:id="@+id/widget_btn_clipboard"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="@drawable/widget_icon_ripple"
-            android:contentDescription="@string/widget_action_clipboard"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_widget_clipboard" />
 
         <ImageButton
             android:id="@+id/widget_btn_random"

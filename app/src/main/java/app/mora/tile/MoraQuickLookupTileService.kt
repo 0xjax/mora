@@ -6,12 +6,12 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import app.mora.LookupOverlayActivity
+import app.mora.QuickLookupActivity
 import app.mora.R
 
 /**
  * 下拉控制中心「Mora 瞬查」快捷磁贴：
- * 在微信、PDF、游戏等任意不支持划词选中的 App 内，下拉点一下即浮出可输入的透明查词底卡。
+ * 在微信、PDF、游戏等任意不支持划词选中的 App 内，下拉点一下即在独立任务栈浮出透明查词窗，不拉起主应用。
  */
 class MoraQuickLookupTileService : TileService() {
 
@@ -29,9 +29,13 @@ class MoraQuickLookupTileService : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
-        val intent = Intent(this, LookupOverlayActivity::class.java).apply {
-            putExtra(LookupOverlayActivity.EXTRA_START_IN_SEARCH_MODE, true)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val intent = Intent(this, QuickLookupActivity::class.java).apply {
+            action = QuickLookupActivity.ACTION_SEARCH
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pi = PendingIntent.getActivity(

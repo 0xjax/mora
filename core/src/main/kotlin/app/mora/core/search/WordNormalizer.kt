@@ -17,6 +17,23 @@ data class TextToken(
 object WordNormalizer {
     private val nonWordRegex = Regex("[^\\p{L}\\p{N}]")
     private val englishTokenRegex = Regex("[A-Za-z]+(?:['’][A-Za-z]+)?")
+    private const val EDGE_PUNCTUATION = "\"'“”‘’()[]{}<>《》【】「」『』.,!?;:，。！？；：、·—–-"
+
+    /**
+     * 清洗来自系统划词菜单（`ACTION_PROCESS_TEXT`）或分享的选中文本：
+     * 取首条非空行、折叠多余空白并剥离边缘标点，保留词内连字符与撇号，避免词形还原漏匹配。
+     */
+    fun sanitizeSelectedText(raw: String?): String {
+        val firstLine = raw
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.firstOrNull { it.isNotEmpty() }
+            ?: return ""
+        return firstLine
+            .replace(Regex("\\s+"), " ")
+            .trim { it.isWhitespace() || it in EDGE_PUNCTUATION }
+            .take(80)
+    }
 
     /**
      * 与编译期 `MdictReader.normalizeKey` 保持严格一致：去除标点空格并转小写，中文保持原样。

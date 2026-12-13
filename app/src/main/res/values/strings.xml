@@ -17,7 +17,6 @@
     <string name="tune_title">偏好与词库</string>
     <string name="widget_search_label">Mora 搜索框</string>
     <string name="widget_search_hint">查词</string>
-    <string name="widget_action_clipboard">查剪贴板</string>
     <string name="qs_tile_label">Mora 瞬查</string>
     <string name="shortcut_search_short">立即查词</string>
     <string name="shortcut_search_long">打开 Mora 并立即输入查词</string>

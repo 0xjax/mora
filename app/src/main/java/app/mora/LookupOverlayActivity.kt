@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -93,35 +94,49 @@ import app.mora.core.model.LookupResult
 import app.mora.core.search.WordNormalizer
 import app.mora.data.AppDependencies
 import app.mora.data.store.ThemeMode
-import app.mora.ui.components.GroupDivider
-import app.mora.ui.components.GroupSurface
 import app.mora.ui.entry.DictEntryContent
 import app.mora.ui.theme.MoraTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+private data class OverlaySelectionRequest(
+    val word: String,
+    val startInSearchMode: Boolean,
+    val seq: Long,
+)
 
 /**
- * 跨应用透明悬浮瞬查 Activity：
- *   - 接收系统 `ACTION_PROCESS_TEXT` / `ACTION_SEND` 划词直查；
- *   - 接收控制中心磁贴 `EXTRA_START_IN_SEARCH_MODE` 弹出带输入联想的瞬查底卡；
- *   - 支持顶部把手跟手下滑关闭、卡片内实时改词联想与一键查剪贴板。
+ * 跨应用划词透明悬浮底卡 Activity：
+ *   - 接收系统文本选中上下文菜单 `ACTION_PROCESS_TEXT`（「Mora 查词」）与 `ACTION_SEND` 划词直查；
+ *   - 留在原阅读 App 任务栈顶部（`taskAffinity=""`），配合 Android 12+ 背后模糊与弹簧入场实现无感瞬查；
+ *   - 支持顶部把手跟手下滑关闭、底栏改词（联想向上生长防输入框跳动）及一键查剪贴板。
  */
 class LookupOverlayActivity : ComponentActivity() {
+    private val requestSeq = AtomicLong(0L)
+    private val selectionRequest = mutableStateOf(OverlaySelectionRequest("", false, 0L))
+    private lateinit var blurController: OverlayBlurController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        disableOverlayTransitions()
 
-        val startInSearchMode = intent?.getBooleanExtra(EXTRA_START_IN_SEARCH_MODE, false) == true
-        val initialWord = extractSelectedText(intent)
-        if (initialWord.isBlank() && !startInSearchMode) {
+        val initial = parseIntent(intent)
+        if (initial.word.isBlank() && !initial.startInSearchMode) {
             finish()
+            disableOverlayTransitions()
             return
         }
+        selectionRequest.value = initial
+
+        blurController = OverlayBlurController(this).also { it.attach() }
 
         val deps = AppDependencies.get(applicationContext)
         deps.startBackgroundWarmUp()
         setContent {
             val settings by deps.settingsStore.state.collectAsStateWithLifecycle()
+            val blurActive by blurController.isBlurActive
             val darkTheme = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -135,10 +150,15 @@ class LookupOverlayActivity : ComponentActivity() {
             ) {
                 OverlayLookupCard(
                     deps = deps,
-                    initialWord = initialWord,
-                    startInSearchMode = startInSearchMode,
-                    onDismiss = { finish() },
+                    request = selectionRequest.value,
+                    blurActive = blurActive,
+                    onDismiss = {
+                        blurController.clear()
+                        finish()
+                        disableOverlayTransitions()
+                    },
                     onOpenInMain = { word ->
+                        blurController.clear()
                         startActivity(
                             Intent(this, MainActivity::class.java).apply {
                                 if (word.isNotBlank()) {
@@ -150,17 +170,39 @@ class LookupOverlayActivity : ComponentActivity() {
                             },
                         )
                         finish()
+                        disableOverlayTransitions()
                     },
                 )
             }
         }
     }
 
-    private fun extractSelectedText(intent: Intent?): String {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val parsed = parseIntent(intent)
+        if (parsed.word.isNotBlank() || parsed.startInSearchMode) {
+            selectionRequest.value = parsed
+        }
+    }
+
+    override fun onDestroy() {
+        if (::blurController.isInitialized) {
+            blurController.detach()
+        }
+        super.onDestroy()
+    }
+
+    private fun parseIntent(intent: Intent?): OverlaySelectionRequest {
+        val startInSearchMode = intent?.getBooleanExtra(EXTRA_START_IN_SEARCH_MODE, false) == true
         val raw = intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             ?: intent?.getStringExtra(Intent.EXTRA_TEXT)
-            ?: return ""
-        return raw.trim().lineSequence().firstOrNull().orEmpty().trim().take(80)
+        val word = WordNormalizer.sanitizeSelectedText(raw)
+        return OverlaySelectionRequest(
+            word = word,
+            startInSearchMode = startInSearchMode,
+            seq = requestSeq.incrementAndGet(),
+        )
     }
 
     companion object {
@@ -171,8 +213,8 @@ class LookupOverlayActivity : ComponentActivity() {
 @Composable
 private fun OverlayLookupCard(
     deps: AppDependencies,
-    initialWord: String,
-    startInSearchMode: Boolean,
+    request: OverlaySelectionRequest,
+    blurActive: Boolean,
     onDismiss: () -> Unit,
     onOpenInMain: (String) -> Unit,
 ) {
@@ -183,25 +225,43 @@ private fun OverlayLookupCard(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val containerHeightPx = LocalWindowInfo.current.containerSize.height
-    val maxBodyHeight = with(density) { (containerHeightPx * 0.58f).toDp() }.coerceIn(220.dp, 520.dp)
-    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val maxBodyHeight = with(density) { (containerHeightPx * 0.54f).toDp() }.coerceIn(200.dp, 500.dp)
+    val enterSlidePx = with(density) { 44.dp.toPx() }
+    val dismissThresholdPx = with(density) { 92.dp.toPx() }
     val dismissDistancePx = with(density) { 420.dp.toPx() }
+    val enterProgress = remember { Animatable(0f) }
     val dragOffsetY = remember { Animatable(0f) }
+    var dismissing by remember { mutableStateOf(false) }
 
     val stack = remember { mutableStateListOf<String>() }
-    var currentQuery by remember { mutableStateOf(initialWord) }
+    var currentQuery by remember { mutableStateOf(request.word) }
     var result by remember { mutableStateOf<LookupResult?>(null) }
     var resultVersion by remember { mutableLongStateOf(0L) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var editingQuery by remember { mutableStateOf(startInSearchMode || initialWord.isBlank()) }
-    var queryDraft by remember { mutableStateOf(initialWord) }
+    var editingQuery by remember { mutableStateOf(request.startInSearchMode || request.word.isBlank()) }
+    var queryDraft by remember { mutableStateOf(request.word) }
     var draftSuggestions by remember { mutableStateOf<List<DictSuggestion>>(emptyList()) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
-    // 仅在首次并发拉起本地用户库，绝不阻塞查词热路径
+    // 仅在首次并发拉起本地用户库，并执行轻盈弹簧入场，绝不阻塞查词热路径
     LaunchedEffect(Unit) {
         deps.userDatabase.warmUpIfNeeded()
+        enterProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 480f),
+        )
+    }
+
+    LaunchedEffect(request.seq) {
+        if (request.word.isNotBlank()) {
+            currentQuery = request.word
+            queryDraft = request.word
+            editingQuery = false
+            draftSuggestions = emptyList()
+        } else if (request.startInSearchMode) {
+            editingQuery = true
+        }
     }
 
     LaunchedEffect(currentQuery) {
@@ -244,8 +304,12 @@ private fun OverlayLookupCard(
     }
 
     fun dismissSmoothly() {
+        if (dismissing) return
+        dismissing = true
+        keyboard?.hide()
+        deps.pronunciationPlayer.stop()
         scope.launch {
-            dragOffsetY.animateTo(dismissDistancePx, animationSpec = tween(160))
+            enterProgress.animateTo(0f, animationSpec = tween(140))
             onDismiss()
         }
     }
@@ -348,12 +412,15 @@ private fun OverlayLookupCard(
         }
     }
 
+    val scrimTargetAlpha = if (blurActive) 0.28f else 0.44f
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
-                val progress = (dragOffsetY.value / dismissDistancePx).coerceIn(0f, 1f)
-                drawRect(Color.Black.copy(alpha = 0.42f * (1f - progress)))
+                val p = enterProgress.value.coerceIn(0f, 1f)
+                val dragFade = 1f - (dragOffsetY.value / dismissDistancePx).coerceIn(0f, 1f)
+                drawRect(Color.Black.copy(alpha = scrimTargetAlpha * p * dragFade))
             }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -362,130 +429,236 @@ private fun OverlayLookupCard(
             ),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = 14.dp, vertical = 12.dp)
                 .graphicsLayer {
-                    translationY = dragOffsetY.value
+                    val p = enterProgress.value.coerceIn(0f, 1f)
+                    translationY = (1f - p) * enterSlidePx + dragOffsetY.value
+                    alpha = p
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {},
                 ),
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            shadowElevation = 8.dp,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(
+            // 改词联想浮层独立浮于底卡正上方（倒序贴底），杜绝输入过程中输入框上下跳动
+            AnimatedVisibility(visible = editingQuery && draftSuggestions.isNotEmpty()) {
+                OverlaySuggestionPanel(
+                    query = queryDraft,
+                    suggestions = draftSuggestions,
+                    reverseOrder = true,
+                    onPick = ::jumpWord,
+                    maxHeight = 220.dp,
+                )
+            }
+
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .weight(1f, fill = false),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                shadowElevation = 8.dp,
             ) {
-                // 顶部把手与操作行（整条支持跟手下滑关闭）
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .draggable(
-                            state = dragState,
-                            orientation = Orientation.Vertical,
-                            onDragStopped = { velocity ->
-                                scope.launch {
-                                    if (dragOffsetY.value > dismissThresholdPx || velocity > 900f) {
-                                        dragOffsetY.animateTo(dismissDistancePx, animationSpec = tween(150))
-                                        onDismiss()
-                                    } else {
-                                        dragOffsetY.animateTo(
-                                            0f,
-                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                                        )
-                                    }
-                                }
-                            },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
+                    // 顶部把手与操作行（整条支持跟手下滑关闭）
+                    Column(
                         modifier = Modifier
-                            .padding(top = 2.dp, bottom = 6.dp)
-                            .size(width = 36.dp, height = 4.dp)
-                            .background(
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                                RoundedCornerShape(2.dp),
-                            ),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        if (stack.isNotEmpty()) {
-                            IconButton(
-                                onClick = { currentQuery = stack.removeAt(stack.lastIndex) },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                    contentDescription = "上一个词",
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Mora 瞬查",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = ::lookupFromClipboard,
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentPasteSearch,
-                                    contentDescription = "查剪贴板",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    editingQuery = !editingQuery
-                                    if (editingQuery) queryDraft = currentQuery
+                            .fillMaxWidth()
+                            .draggable(
+                                state = dragState,
+                                orientation = Orientation.Vertical,
+                                onDragStopped = { velocity ->
+                                    scope.launch {
+                                        if (dragOffsetY.value > dismissThresholdPx || velocity > 900f) {
+                                            dismissing = true
+                                            keyboard?.hide()
+                                            deps.pronunciationPlayer.stop()
+                                            dragOffsetY.animateTo(dismissDistancePx, animationSpec = tween(150))
+                                            onDismiss()
+                                        } else {
+                                            dragOffsetY.animateTo(
+                                                0f,
+                                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                                            )
+                                        }
+                                    }
                                 },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = "改词再查",
-                                    tint = if (editingQuery) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(20.dp),
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 2.dp, bottom = 6.dp)
+                                .size(width = 36.dp, height = 4.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                                    RoundedCornerShape(2.dp),
+                                ),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            if (stack.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { currentQuery = stack.removeAt(stack.lastIndex) },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                        contentDescription = "上一个词",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.qs_tile_label),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            IconButton(onClick = ::dismissSmoothly, modifier = Modifier.size(40.dp)) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "关闭",
-                                    modifier = Modifier.size(20.dp),
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = ::lookupFromClipboard,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentPasteSearch,
+                                        contentDescription = "查剪贴板",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingQuery = !editingQuery
+                                        if (editingQuery) {
+                                            queryDraft = currentQuery
+                                        } else {
+                                            keyboard?.hide()
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = "改词再查",
+                                        tint = if (editingQuery) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(onClick = ::dismissSmoothly, modifier = Modifier.size(40.dp)) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.common_close),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = notice != null, enter = fadeIn(), exit = fadeOut()) {
+                        notice?.let { msg ->
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
                         }
                     }
-                }
 
-                // 卡片内轻量搜索输入栏 + 即时联想（控制中心磁贴唤起时默认展开）
-                AnimatedVisibility(visible = editingQuery) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 词条正文区（改词输入时收起，保证底卡与输入框始终贴合键盘零跳动）
+                    if (!editingQuery && (result != null || currentQuery.isNotBlank())) {
+                        key(resultVersion) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f, fill = false)
+                                    .heightIn(max = maxBodyHeight)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                val res = result
+                                when {
+                                    res == null -> Spacer(Modifier.height(100.dp))
+                                    res.entries.isEmpty() -> {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.SearchOff,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(28.dp),
+                                            )
+                                            Text(
+                                                text = "未找到 “${res.query}”",
+                                                style = MaterialTheme.typography.titleSmall,
+                                            )
+                                            res.suggestions.take(4).forEach { sug ->
+                                                TextButton(onClick = { jumpWord(sug.word) }) {
+                                                    Text(
+                                                        text = "${sug.word}  ${sug.brief}",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    else -> {
+                                        DictEntryContent(
+                                            result = res,
+                                            settings = settings,
+                                            savedNorms = savedNorms,
+                                            note = activeSavedEntry?.note.orEmpty(),
+                                            pronunciationState = pronState,
+                                            onPronounce = deps.pronunciationPlayer::speak,
+                                            onToggleSave = ::toggleSave,
+                                            onJumpWord = ::jumpWord,
+                                            onSaveNote = ::saveNote,
+                                            onNotice = { notice = it },
+                                            compact = true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 卡片内轻量搜索输入栏（锚定在底卡底部，联想浮在卡外上方，输入零跳动）
+                    AnimatedVisibility(visible = editingQuery) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -534,130 +707,23 @@ private fun OverlayLookupCard(
                                 }
                             }
                         }
-
-                        if (draftSuggestions.isNotEmpty()) {
-                            GroupSurface {
-                                draftSuggestions.forEachIndexed { idx, sug ->
-                                    if (idx > 0) GroupDivider(start = 14.dp)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { jumpWord(sug.word) }
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(
-                                            text = sug.word,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (sug.brief.isNotBlank()) {
-                                            Text(
-                                                text = sug.brief,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
-                }
 
-                AnimatedVisibility(visible = notice != null, enter = fadeIn(), exit = fadeOut()) {
-                    notice?.let { msg ->
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                    if (!editingQuery) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
                         ) {
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-
-                // 词条正文区（最大 58% 屏高，横屏/小屏自适应不溢出）
-                if (result != null || currentQuery.isNotBlank()) {
-                    key(resultVersion) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = maxBodyHeight)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            val res = result
-                            when {
-                                res == null -> Spacer(Modifier.height(100.dp))
-                                res.entries.isEmpty() -> {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 20.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.SearchOff,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(28.dp),
-                                        )
-                                        Text(
-                                            text = "未找到 “${res.query}”",
-                                            style = MaterialTheme.typography.titleSmall,
-                                        )
-                                        res.suggestions.take(4).forEach { sug ->
-                                            TextButton(onClick = { jumpWord(sug.word) }) {
-                                                Text("${sug.word}  ${sug.brief}", maxLines = 1)
-                                            }
-                                        }
-                                    }
-                                }
-
-                                else -> {
-                                    DictEntryContent(
-                                        result = res,
-                                        settings = settings,
-                                        savedNorms = savedNorms,
-                                        note = activeSavedEntry?.note.orEmpty(),
-                                        pronunciationState = pronState,
-                                        onPronounce = deps.pronunciationPlayer::speak,
-                                        onToggleSave = ::toggleSave,
-                                        onJumpWord = ::jumpWord,
-                                        onSaveNote = ::saveNote,
-                                        onNotice = { notice = it },
-                                        compact = true,
-                                    )
-                                }
+                            TextButton(onClick = { onOpenInMain(activeWord) }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.action_open_in_mora))
                             }
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = { onOpenInMain(activeWord) }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.size(6.dp))
-                        Text(stringResource(R.string.action_open_in_mora))
                     }
                 }
             }

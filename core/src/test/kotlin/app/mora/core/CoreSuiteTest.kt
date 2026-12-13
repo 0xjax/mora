@@ -77,6 +77,14 @@ class CoreSuiteTest {
         assertEquals(null, WordNormalizer.extractClipboardCandidate("123456"))
         assertEquals(null, WordNormalizer.extractClipboardCandidate("this sentence has way too many words to lookup"))
         assertEquals(null, WordNormalizer.extractClipboardCandidate("line1\nline2"))
+
+        // 划词菜单文本清洗：剥离首尾标点并取首条非空行，保留词内连字符与撇号
+        assertEquals("running", WordNormalizer.sanitizeSelectedText("  “running,” "))
+        assertEquals("ephemeral", WordNormalizer.sanitizeSelectedText("\n (ephemeral).\nsecond line"))
+        assertEquals("well-known", WordNormalizer.sanitizeSelectedText("well-known!"))
+        assertEquals("don't", WordNormalizer.sanitizeSelectedText("  don't? "))
+        assertEquals("妥协", WordNormalizer.sanitizeSelectedText("「妥协」，"))
+        assertEquals("", WordNormalizer.sanitizeSelectedText("  ...  "))
     }
 
     @Test
