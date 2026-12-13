@@ -1,7 +1,6 @@
 package app.mora.data.dict
 
 import android.content.Context
-import android.util.Log
 import androidx.core.content.edit
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -20,16 +19,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
 import java.util.zip.Inflater
 
 /**
  * 亚毫秒级离线词典检索与块解压引擎。
  *
- * 读取由 `scripts/dict/build-tld.ts` 生成的块压缩结构化 SQLite：
- *   1. 若存在用户导入或 `build.ps1 push-dict` 推入的全量库（`tld-full.db`），零拷贝直连；
- *   2. 否则自动将 APK 内置高频核心库（`assets/tld-core.db`）按版本解压一份到本地文件后直连；
- *   3. 查词路径：norm 索引定位 → LRU 解压 16KB 块 → 切片并零反射解码 → 纯 Compose 首帧绘制。
+ * 读取由 `scripts/dict/build-dictionary.ts` 生成的内置双源块压缩 SQLite（`assets/tld-core.db`，schema v2）：
+ *   1. 首次启动或应用升级时按版本校验释放一份本地文件并只读直连，零额外运行时 fallback；
+ *   2. 查词路径：`WITHOUT ROWID` 聚集主键范围定位 → LRU 解压 32KB 块 → 切片零反射解码 → 纯 Compose 首帧绘制。
  */
 class DictionaryEngine(private val context: Context) {
 
@@ -40,9 +37,6 @@ class DictionaryEngine(private val context: Context) {
     @Volatile
     private var connection: SQLiteConnection? = null
 
-    @Volatile
-    private var activeFile: File? = null
-
     private val blockCache = object : LinkedHashMap<Int, ByteArray>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>): Boolean =
             size > MAX_CACHED_BLOCKS
@@ -50,9 +44,6 @@ class DictionaryEngine(private val context: Context) {
 
     private val _meta = MutableStateFlow<DictMeta?>(readCachedMeta())
     val meta: StateFlow<DictMeta?> = _meta.asStateFlow()
-
-    private val _isFullEdition = MutableStateFlow(fastCache.getBoolean(KEY_META_IS_FULL, false))
-    val isFullEdition: StateFlow<Boolean> = _isFullEdition.asStateFlow()
 
     suspend fun warmUp(): DictMeta? = withContext(Dispatchers.IO) {
         ensureOpen()
@@ -110,7 +101,7 @@ class DictionaryEngine(private val context: Context) {
 
     /**
      * 前缀即时联想：
-     *   - 英文输入走 `idx_keys_norm` 范围扫描按词频排序，无前缀命中时自动回落有界编辑距离纠错；
+     *   - 英文输入走 `WITHOUT ROWID` 主键 `(norm, rank, key)` 范围扫描按词频排序，无前缀命中时自动回落有界编辑距离纠错；
      *   - 中文输入直接检索 `brief` 高频释义，实现零额外索引的中英反查。
      */
     suspend fun suggestPrefix(rawPrefix: String, limit: Int = 14): List<DictSuggestion> = withContext(Dispatchers.IO) {
@@ -174,84 +165,45 @@ class DictionaryEngine(private val context: Context) {
         }
     }
 
-    /** 从用户选定的外部文件导入全量 `tld-full.db` 并热切换。 */
-    suspend fun importFullDatabase(inputStream: InputStream): Result<DictMeta> = withContext(Dispatchers.IO) {
-        runCatching {
-            val dir = internalDictDir().apply { mkdirs() }
-            val tempFile = File(dir, "tld-full.db.tmp")
-            tempFile.outputStream().use { out ->
-                inputStream.copyTo(out, bufferSize = 64 * 1024)
-            }
-
-            // 校验是否为合法 Mora 结构化词库
-            val validatedMeta = validateDatabaseFile(tempFile)
-            val target = internalFullFile()
-            synchronized(dbLock) {
-                closeLocked()
-                if (target.exists()) target.delete()
-                check(tempFile.renameTo(target)) { "无法替换词库文件" }
-                openFileLocked(target, isFull = true)
-            }
-            validatedMeta
-        }
-    }
-
-    /** 删除导入的全量库并立即回退到内置核心库。 */
-    suspend fun removeFullDatabase(): Result<DictMeta?> = withContext(Dispatchers.IO) {
-        runCatching {
-            synchronized(dbLock) {
-                closeLocked()
-                internalFullFile().delete()
-                externalFullFile()?.delete()
-            }
-            ensureOpen()
-            _meta.value
-        }
-    }
-
     private fun ensureOpen(): SQLiteConnection? {
         connection?.let { return it }
         synchronized(dbLock) {
             connection?.let { return it }
-            // 优先使用外部推入或应用内导入的完整词库
-            val candidates = listOfNotNull(
-                internalFullFile().takeIf { it.isFile && it.length() > 4096 },
-                externalFullFile()?.takeIf { it.isFile && it.length() > 4096 },
-            )
-            for (full in candidates) {
-                runCatching {
-                    openFileLocked(full, isFull = true)
-                    return connection
-                }.onFailure { err ->
-                    Log.w(TAG, "无法打开全量词库 ${full.absolutePath}，回退核心库", err)
-                }
-            }
-
+            cleanupLegacyExternalDatabases()
             val core = extractCoreAssetIfNeeded() ?: return null
-            openFileLocked(core, isFull = false)
+            openFileLocked(core)
             return connection
         }
     }
 
-    private fun openFileLocked(file: File, isFull: Boolean) {
+    private fun openFileLocked(file: File) {
         closeLocked()
         val conn = driver.open(file.absolutePath)
         conn.execSQL("PRAGMA query_only = ON;")
         conn.execSQL("PRAGMA cache_size = -8000;")
         conn.execSQL("PRAGMA mmap_size = 67108864;")
         connection = conn
-        activeFile = file
         val loadedMeta = readMetaLocked(conn, file.length())
-        _isFullEdition.value = isFull
         _meta.value = loadedMeta
-        writeCachedMeta(loadedMeta, isFull)
+        writeCachedMeta(loadedMeta)
     }
 
     private fun closeLocked() {
         runCatching { connection?.close() }
         connection = null
-        activeFile = null
         blockCache.clear()
+    }
+
+    private fun cleanupLegacyExternalDatabases() {
+        // 清理早期版本曾推入或导入的残留扩展库，避免占满设备空间
+        runCatching { File(internalDictDir(), LEGACY_FULL_DB_NAME).takeIf { it.exists() }?.delete() }
+        runCatching { File(internalDictDir(), "$LEGACY_FULL_DB_NAME.tmp").takeIf { it.exists() }?.delete() }
+        runCatching {
+            context.getExternalFilesDir("dict")
+                ?.let { File(it, LEGACY_FULL_DB_NAME) }
+                ?.takeIf { it.exists() }
+                ?.delete()
+        }
     }
 
     private fun extractCoreAssetIfNeeded(): File? {
@@ -266,7 +218,7 @@ class DictionaryEngine(private val context: Context) {
         val assetLength = runCatching {
             context.assets.openFd(CORE_ASSET_NAME).use { it.length }
         }.getOrElse { -1L }
-        val expectedStamp = "${BuildConfig.VERSION_CODE}:$assetLength"
+        val expectedStamp = "${BuildConfig.VERSION_CODE}:$CURRENT_SCHEMA_VERSION:$assetLength"
 
         if (target.isFile && stampFile.isFile && stampFile.readText().trim() == expectedStamp) {
             return target
@@ -277,23 +229,9 @@ class DictionaryEngine(private val context: Context) {
             tmp.outputStream().use { out -> input.copyTo(out, bufferSize = 64 * 1024) }
         }
         if (target.exists()) target.delete()
-        check(tmp.renameTo(target)) { "内置核心词库释放失败" }
+        check(tmp.renameTo(target)) { "内置词库释放失败" }
         stampFile.writeText(expectedStamp)
         return target
-    }
-
-    private fun validateDatabaseFile(file: File): DictMeta {
-        val conn = driver.open(file.absolutePath)
-        return try {
-            val meta = readMetaLocked(conn, file.length())
-            // 抽查 blocks / keys 两张核心表可正常查询
-            conn.prepare("SELECT COUNT(*) FROM blocks LIMIT 1").use { it.step() }
-            conn.prepare("SELECT key FROM keys LIMIT 1").use { it.step() }
-            require(meta.entryCount > 0) { "词库为空或格式不匹配" }
-            meta
-        } finally {
-            conn.close()
-        }
     }
 
     private fun readMetaLocked(conn: SQLiteConnection, fileSize: Long): DictMeta {
@@ -310,6 +248,9 @@ class DictionaryEngine(private val context: Context) {
             blockCount = map["blockCount"]?.toIntOrNull() ?: 0,
             builtAt = map["builtAt"].orEmpty(),
             fileSizeBytes = fileSize,
+            schemaVersion = map["schemaVersion"]?.toIntOrNull() ?: 1,
+            lexicalSource = map["lexicalSource"].orEmpty(),
+            corpusSource = map["corpusSource"].orEmpty(),
         )
     }
 
@@ -343,7 +284,9 @@ class DictionaryEngine(private val context: Context) {
             if (row.start < 0 || row.end > blockBytes.size || row.start >= row.end) continue
             val json = String(blockBytes, row.start, row.end - row.start, Charsets.UTF_8)
             val entry = DictEntryCodec.decode(json) ?: continue
-            if (seenWords.add("${entry.word}|${entry.ipa.orEmpty()}|${entry.definitions.size}")) {
+            val fingerprint =
+                "${entry.word}|${entry.ukIpa.orEmpty()}|${entry.usIpa.orEmpty()}|${entry.definitions.size}|${entry.ldoceVariants.size}"
+            if (seenWords.add(fingerprint)) {
                 entries.add(entry)
             }
         }
@@ -436,7 +379,7 @@ class DictionaryEngine(private val context: Context) {
         if (pattern == "%%") return emptyList()
         val out = ArrayList<DictSuggestion>(limit)
         val seen = HashSet<String>(limit * 2)
-        // NOTE: 优先扫描高频词（核心与常用词），全量库下避免无边界全表扫描卡顿。
+        // NOTE: 优先扫描高频词，避免中文反查命中低频生僻短语。
         val sql = """
             SELECT key, brief, rank FROM keys
             WHERE rank <= 80000 AND brief LIKE ?
@@ -460,16 +403,19 @@ class DictionaryEngine(private val context: Context) {
         val count = fastCache.getInt(KEY_META_COUNT, 0)
         if (count <= 0) return null
         return DictMeta(
-            title = fastCache.getString(KEY_META_TITLE, "The Little Dict") ?: "The Little Dict",
+            title = fastCache.getString(KEY_META_TITLE, "LDOCE6 + TLD") ?: "LDOCE6 + TLD",
             edition = fastCache.getString(KEY_META_EDITION, "core") ?: "core",
             entryCount = count,
             blockCount = fastCache.getInt(KEY_META_BLOCKS, 0),
             builtAt = fastCache.getString(KEY_META_BUILT_AT, "").orEmpty(),
             fileSizeBytes = fastCache.getLong(KEY_META_SIZE, 0L),
+            schemaVersion = fastCache.getInt(KEY_META_SCHEMA, 1),
+            lexicalSource = fastCache.getString(KEY_META_LEXICAL, "").orEmpty(),
+            corpusSource = fastCache.getString(KEY_META_CORPUS, "").orEmpty(),
         )
     }
 
-    private fun writeCachedMeta(meta: DictMeta, isFull: Boolean) {
+    private fun writeCachedMeta(meta: DictMeta) {
         fastCache.edit {
             putString(KEY_META_TITLE, meta.title)
             putString(KEY_META_EDITION, meta.edition)
@@ -477,18 +423,18 @@ class DictionaryEngine(private val context: Context) {
             putInt(KEY_META_BLOCKS, meta.blockCount)
             putString(KEY_META_BUILT_AT, meta.builtAt)
             putLong(KEY_META_SIZE, meta.fileSizeBytes)
-            putBoolean(KEY_META_IS_FULL, isFull)
+            putInt(KEY_META_SCHEMA, meta.schemaVersion)
+            putString(KEY_META_LEXICAL, meta.lexicalSource)
+            putString(KEY_META_CORPUS, meta.corpusSource)
         }
     }
 
     private fun internalDictDir(): File = File(context.filesDir, "dict")
-    private fun internalFullFile(): File = File(internalDictDir(), FULL_DB_NAME)
-    private fun externalFullFile(): File? = context.getExternalFilesDir("dict")?.let { File(it, FULL_DB_NAME) }
 
     private companion object {
-        const val TAG = "DictionaryEngine"
+        const val CURRENT_SCHEMA_VERSION = 2
         const val CORE_ASSET_NAME = "tld-core.db"
-        const val FULL_DB_NAME = "tld-full.db"
+        const val LEGACY_FULL_DB_NAME = "tld-full.db"
         const val MAX_CACHED_BLOCKS = 48
         const val FAST_CACHE_PREFS = "mora:fast_cache"
         const val KEY_META_TITLE = "dict_meta_title"
@@ -497,6 +443,8 @@ class DictionaryEngine(private val context: Context) {
         const val KEY_META_BLOCKS = "dict_meta_blocks"
         const val KEY_META_BUILT_AT = "dict_meta_built_at"
         const val KEY_META_SIZE = "dict_meta_size"
-        const val KEY_META_IS_FULL = "dict_meta_is_full"
+        const val KEY_META_SCHEMA = "dict_meta_schema"
+        const val KEY_META_LEXICAL = "dict_meta_lexical"
+        const val KEY_META_CORPUS = "dict_meta_corpus"
     }
 }

@@ -94,9 +94,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
@@ -124,7 +126,9 @@ import app.mora.ui.components.EditorialSectionHeader
 import app.mora.ui.components.EmptyHint
 import app.mora.ui.components.GroupDivider
 import app.mora.ui.components.GroupSurface
-import app.mora.ui.entry.DictEntryContent
+import app.mora.ui.entry.EntryNoteEditorHost
+import app.mora.ui.entry.dictEntryLazyItems
+import app.mora.ui.entry.rememberEntryViewState
 import app.mora.ui.theme.MoraTheme
 import app.mora.ui.theme.themeBackgroundColor
 import kotlinx.coroutines.delay
@@ -297,6 +301,9 @@ private fun QuickLookupScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
+    val haptic = LocalHapticFeedback.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
     val isBottom = settings.searchBarPlacement == SearchBarPlacement.BOTTOM
@@ -673,48 +680,76 @@ private fun QuickLookupScreen(
                     result != null -> {
                         val currentResult = result!!
                         key(resultVersion) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            val entryViewState = rememberEntryViewState(resultVersion)
+                            val primaryWord = currentResult.entries.firstOrNull()?.word.orEmpty()
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 10.dp,
+                                    bottom = 10.dp,
+                                ),
                             ) {
                                 if (!isBottom && stack.isNotEmpty()) {
-                                    Text(
-                                        text = "返回上一个词：${stack.last()}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable(onClick = ::popOrClose)
-                                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                                    )
+                                    item(key = "quick-back-hint", contentType = "back-hint") {
+                                        Text(
+                                            text = "返回上一个词：${stack.last()}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(bottom = 10.dp)
+                                                .clip(CircleShape)
+                                                .clickable(onClick = ::popOrClose)
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        )
+                                    }
                                 }
 
                                 if (currentResult.entries.isEmpty()) {
-                                    QuickMissedBody(
-                                        query = currentResult.query,
-                                        suggestions = currentResult.suggestions,
-                                        onPick = { picked -> executeLookup(picked, pushStack = true) },
-                                    )
+                                    item(key = "quick-missed", contentType = "missed") {
+                                        QuickMissedBody(
+                                            query = currentResult.query,
+                                            suggestions = currentResult.suggestions,
+                                            onPick = { picked -> executeLookup(picked, pushStack = true) },
+                                        )
+                                    }
                                 } else {
-                                    DictEntryContent(
+                                    dictEntryLazyItems(
                                         result = currentResult,
                                         settings = settings,
                                         savedNorms = savedNorms,
                                         note = activeSavedEntry?.note.orEmpty(),
                                         pronunciationState = pronState,
+                                        viewState = entryViewState,
+                                        clipboard = clipboard,
+                                        haptic = haptic,
                                         onPronounce = deps.pronunciationPlayer::speak,
+                                        onPronounceSentence = deps.pronunciationPlayer::speakSentence,
                                         onToggleSave = ::toggleSave,
                                         onJumpWord = { next -> executeLookup(next, pushStack = true) },
                                         onSaveNote = ::saveNote,
                                         onNotice = { notice = it },
-                                        compact = false,
                                     )
                                 }
-                                Spacer(Modifier.height(if (isBottom) 80.dp else 16.dp))
-                                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime))
+                                item(key = "quick-bottom-reserve", contentType = "spacer") {
+                                    Column {
+                                        Spacer(Modifier.height(if (isBottom) 80.dp else 16.dp))
+                                        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.ime))
+                                    }
+                                }
+                            }
+                            if (primaryWord.isNotBlank()) {
+                                EntryNoteEditorHost(
+                                    word = primaryWord,
+                                    initialNote = activeSavedEntry?.note.orEmpty(),
+                                    visible = entryViewState.showNoteEditor,
+                                    onDismiss = { entryViewState.showNoteEditor = false },
+                                    onSave = { updated ->
+                                        saveNote(primaryWord, updated)
+                                        entryViewState.showNoteEditor = false
+                                    },
+                                )
                             }
                         }
                     }
@@ -1206,7 +1241,7 @@ private fun QuickMissedBody(
             }
         } else {
             Text(
-                text = "如为冷门词，可在主应用导入完整词库",
+                text = "极冷门专科词可结合浏览器或 AI 检索",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

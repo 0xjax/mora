@@ -37,6 +37,7 @@ data class MoraSettings(
     val randomWordRange: RandomWordRange = RandomWordRange.EXTENDED,
     val showExams: Boolean = true,
     val showSenseRatio: Boolean = true,
+    val showLdoce: Boolean = true,
     val showCoca: Boolean = true,
     val showEpfd: Boolean = true,
     val showWebDefs: Boolean = true,
@@ -71,6 +72,7 @@ class SettingsStore(context: Context) {
             putString(KEY_RANDOM_RANGE, next.randomWordRange.name)
             putBoolean(KEY_SHOW_EXAMS, next.showExams)
             putBoolean(KEY_SHOW_RATIO, next.showSenseRatio)
+            putBoolean(KEY_SHOW_LDOCE, next.showLdoce)
             putBoolean(KEY_SHOW_COCA, next.showCoca)
             putBoolean(KEY_SHOW_EPFD, next.showEpfd)
             putBoolean(KEY_SHOW_WEB, next.showWebDefs)
@@ -92,6 +94,7 @@ class SettingsStore(context: Context) {
         randomWordRange = enumOrDefault(prefs.getString(KEY_RANDOM_RANGE, null), RandomWordRange.EXTENDED),
         showExams = prefs.getBoolean(KEY_SHOW_EXAMS, true),
         showSenseRatio = prefs.getBoolean(KEY_SHOW_RATIO, true),
+        showLdoce = prefs.getBoolean(KEY_SHOW_LDOCE, true),
         showCoca = prefs.getBoolean(KEY_SHOW_COCA, true),
         showEpfd = prefs.getBoolean(KEY_SHOW_EPFD, true),
         showWebDefs = prefs.getBoolean(KEY_SHOW_WEB, true),
@@ -116,6 +119,7 @@ class SettingsStore(context: Context) {
         const val KEY_RANDOM_RANGE = "random_word_range"
         const val KEY_SHOW_EXAMS = "show_exams"
         const val KEY_SHOW_RATIO = "show_ratio"
+        const val KEY_SHOW_LDOCE = "show_ldoce"
         const val KEY_SHOW_COCA = "show_coca"
         const val KEY_SHOW_EPFD = "show_epfd"
         const val KEY_SHOW_WEB = "show_web"

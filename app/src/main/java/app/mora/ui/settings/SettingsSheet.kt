@@ -6,8 +6,6 @@
 package app.mora.ui.settings
 
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -83,10 +80,8 @@ fun SettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val deps = LocalAppDependencies.current
-    val context = LocalContext.current
     val settings by deps.settingsStore.state.collectAsStateWithLifecycle()
     val meta by deps.dictionaryEngine.meta.collectAsStateWithLifecycle()
-    val isFull by deps.dictionaryEngine.isFullEdition.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
@@ -100,27 +95,6 @@ fun SettingsSheet(
 
     LaunchedEffect(Unit) {
         audioCacheStats = deps.pronunciationPlayer.cacheStats()
-    }
-
-    val importPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            busy = true
-            statusMessage = "正在导入并校验完整词库…"
-            val res = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    deps.dictionaryEngine.importFullDatabase(stream).getOrThrow()
-                } ?: error("无法读取所选文件")
-            }
-            res.onSuccess { imported ->
-                statusMessage = "已切换至完整词库（${numFmt.format(imported.entryCount)} 词）"
-            }.onFailure { err ->
-                statusMessage = "导入失败：${err.message}"
-            }
-            busy = false
-        }
     }
 
     MoraBottomSheet(onDismissRequest = onDismiss) {
@@ -165,6 +139,10 @@ fun SettingsSheet(
                         deps.settingsStore.update { it.copy(showSenseRatio = v) }
                     }
                     GroupDivider()
+                    ToggleRow("朗文双解学习区", settings.showLdoce) { v ->
+                        deps.settingsStore.update { it.copy(showLdoce = v) }
+                    }
+                    GroupDivider()
                     ToggleRow("COCA 五维语料词频", settings.showCoca) { v ->
                         deps.settingsStore.update { it.copy(showCoca = v) }
                     }
@@ -187,13 +165,13 @@ fun SettingsSheet(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorialSectionHeader("发音与操作")
                 ConnectedSingleChoiceRow(
-                    options = listOf(PronAccent.US to "美音优先", PronAccent.UK to "英音优先"),
+                    options = listOf(PronAccent.US to "默认美音", PronAccent.UK to "默认英音"),
                     selected = settings.primaryAccent,
                     onSelect = { accent -> deps.settingsStore.update { it.copy(primaryAccent = accent) } },
                 )
                 ConnectedSingleChoiceRow(
                     options = listOf(
-                        SearchBarPlacement.BOTTOM to "搜索框置底（单手）",
+                        SearchBarPlacement.BOTTOM to "搜索框置底",
                         SearchBarPlacement.TOP to "搜索框置顶",
                     ),
                     selected = settings.searchBarPlacement,
@@ -356,46 +334,57 @@ fun SettingsSheet(
                 }
             }
 
-            // 5. 离线词库包管理
+            // 5. 内置离线词库信息
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorialSectionHeader("本地词库")
                 GroupSurface {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        val sizeMb = (meta?.fileSizeBytes ?: 0L) / (1024.0 * 1024.0)
-                        Text(
-                            text = if (meta != null) {
-                                val editionText = if (isFull) "完整版" else "内置核心版"
-                                "${meta!!.title}（$editionText）· ${numFmt.format(meta!!.entryCount)} 词 · ${
-                                    String.format(Locale.US, "%.1f MB", sizeMb)
-                                }"
-                            } else {
-                                "尚未装载词库，请编译内置核心库或导入 tld-full.db"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                enabled = !busy,
-                                onClick = { importPicker.launch(arrayOf("application/octet-stream", "*/*")) },
-                                shapes = ButtonDefaults.shapesFor(ButtonDefaults.MinHeight),
-                            ) { Text("导入完整词库 (.db)") }
-                            if (isFull) {
-                                TextButton(
-                                    enabled = !busy,
-                                    onClick = {
-                                        scope.launch {
-                                            busy = true
-                                            deps.dictionaryEngine.removeFullDatabase()
-                                            statusMessage = "已切回内置核心词库"
-                                            busy = false
-                                        }
-                                    },
-                                ) { Text("切回核心库") }
+                        val loadedMeta = meta
+                        if (loadedMeta != null) {
+                            val sizeMb = loadedMeta.fileSizeBytes / (1024.0 * 1024.0)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${loadedMeta.title} · ${numFmt.format(loadedMeta.entryCount)} 词",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f MB", sizeMb),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
+                            if (loadedMeta.lexicalSource.isNotBlank()) {
+                                Text(
+                                    text = "正文：${loadedMeta.lexicalSource}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (loadedMeta.corpusSource.isNotBlank()) {
+                                Text(
+                                    text = "语料：${loadedMeta.corpusSource}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "正在准备内置离线词库…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

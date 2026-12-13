@@ -653,6 +653,7 @@ private fun OverlayLookupCard(
                                             note = activeSavedEntry?.note.orEmpty(),
                                             pronunciationState = pronState,
                                             onPronounce = deps.pronunciationPlayer::speak,
+                                            onPronounceSentence = deps.pronunciationPlayer::speakSentence,
                                             onToggleSave = ::toggleSave,
                                             onJumpWord = ::jumpWord,
                                             onSaveNote = ::saveNote,

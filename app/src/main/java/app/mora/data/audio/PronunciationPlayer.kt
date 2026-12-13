@@ -28,12 +28,13 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
-/** 当前发音状态：精确区分词头、口音、在线拉取中与慢速朗读，避免多词条串亮。 */
+/** 当前发音状态：精确区分词头、例句、口音、在线拉取中与慢速朗读，避免多词条或例句串亮。 */
 data class PronunciationState(
     val word: String,
     val accent: PronAccent,
     val loading: Boolean = false,
     val slow: Boolean = false,
+    val isSentence: Boolean = false,
 )
 
 /**
@@ -92,6 +93,46 @@ class PronunciationPlayer(
                 throw ce
             } catch (err: Throwable) {
                 Log.w(TAG, "Pronunciation failed for '$clean'", err)
+                if (sessionSeq.get() == sessionId) {
+                    _state.value = null
+                    abandonAudioFocus()
+                }
+            }
+        }
+    }
+
+    /**
+     * 例句离线朗读：直走系统离线 TTS（零网络依赖、不污染单词音频缓存）；再次点击同一例句即停止播放。
+     */
+    fun speakSentence(sentence: String, accent: PronAccent) {
+        val clean = sentence.trim()
+        if (clean.isEmpty()) return
+        val current = _state.value
+        if (current != null && current.isSentence && current.word == clean) {
+            stop()
+            return
+        }
+
+        val sessionId = sessionSeq.incrementAndGet()
+        playJob?.cancel()
+        stopMediaPlayer()
+        runCatching { tts?.stop() }
+        activeUtteranceId = null
+
+        _state.value = PronunciationState(
+            word = clean,
+            accent = accent,
+            loading = false,
+            slow = false,
+            isSentence = true,
+        )
+        playJob = scope.launch {
+            try {
+                speakWithTts(clean, accent, slow = false, sessionId = sessionId, isSentence = true)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                Log.w(TAG, "Sentence TTS failed", err)
                 if (sessionSeq.get() == sessionId) {
                     _state.value = null
                     abandonAudioFocus()
@@ -255,8 +296,15 @@ class PronunciationPlayer(
         accent: PronAccent,
         slow: Boolean,
         sessionId: Long,
+        isSentence: Boolean = false,
     ) {
-        val req = PendingTtsRequest(word = word, accent = accent, slow = slow, sessionId = sessionId)
+        val req = PendingTtsRequest(
+            word = word,
+            accent = accent,
+            slow = slow,
+            sessionId = sessionId,
+            isSentence = isSentence,
+        )
         val engine = tts
         if (engine == null) {
             pendingTts = req
@@ -320,6 +368,7 @@ class PronunciationPlayer(
             accent = req.accent,
             loading = false,
             slow = req.slow,
+            isSentence = req.isSentence,
         )
         val speakRes = engine.speak(req.word, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         if (speakRes != TextToSpeech.SUCCESS) {
@@ -328,7 +377,7 @@ class PronunciationPlayer(
         }
 
         // 安全兜底：防止极少数 TTS 引擎未回调 onDone 导致高亮卡死，且随 playJob 自动取消
-        delay(TTS_SAFETY_TIMEOUT_MS)
+        delay(if (req.isSentence) SENTENCE_TTS_TIMEOUT_MS else TTS_SAFETY_TIMEOUT_MS)
         clearTtsStateIfMatching(utteranceId)
     }
 
@@ -371,6 +420,7 @@ class PronunciationPlayer(
         val accent: PronAccent,
         val slow: Boolean,
         val sessionId: Long,
+        val isSentence: Boolean = false,
     )
 
     private companion object {
@@ -381,5 +431,6 @@ class PronunciationPlayer(
         const val NORMAL_TTS_RATE = 0.95f
         const val SLOW_TTS_RATE = 0.68f
         const val TTS_SAFETY_TIMEOUT_MS = 6_000L
+        const val SENTENCE_TTS_TIMEOUT_MS = 18_000L
     }
 }

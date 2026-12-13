@@ -38,13 +38,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
@@ -84,6 +82,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -114,12 +113,12 @@ import app.mora.ui.components.elasticPress
 import app.mora.ui.components.liquidGlass
 import app.mora.ui.components.rememberLiquidBackdrop
 import app.mora.ui.components.rememberLiquidGlassStyle
-import app.mora.ui.entry.DictEntryContent
+import app.mora.ui.entry.EntryNoteEditorHost
+import app.mora.ui.entry.dictEntryLazyItems
+import app.mora.ui.entry.rememberEntryViewState
 import com.kyant.backdrop.backdrops.layerBackdrop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import java.text.NumberFormat
-import java.util.Locale
 
 @Composable
 fun LookupScreen(
@@ -131,8 +130,6 @@ fun LookupScreen(
     onOpenSettings: () -> Unit,
 ) {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    val meta by viewModel.dictMeta.collectAsStateWithLifecycle()
-    val isFull by viewModel.isFullEdition.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val historyLoaded by viewModel.historyLoaded.collectAsStateWithLifecycle()
     val savedWords by viewModel.savedWords.collectAsStateWithLifecycle()
@@ -145,8 +142,9 @@ fun LookupScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
     val searchFocusRequester = remember { FocusRequester() }
-    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
 
     var searchFocused by remember { mutableStateOf(false) }
     var textFieldValue by remember { mutableStateOf(TextFieldValue(ui.query)) }
@@ -165,12 +163,6 @@ fun LookupScreen(
         currentWord?.let { w ->
             val norm = WordNormalizer.normalizeKey(w)
             savedWords.firstOrNull { it.norm == norm }
-        }
-    }
-    val dictLabel = remember(meta, isFull) {
-        meta?.let {
-            val tag = if (isFull) "完整版" else "核心版"
-            "${it.title} · $tag ${numFmt.format(it.entryCount)} 词"
         }
     }
 
@@ -303,7 +295,6 @@ fun LookupScreen(
                         history = history,
                         historyLoaded = historyLoaded,
                         savedNorms = savedNorms,
-                        dictLabel = dictLabel,
                         onSelectWord = submitAndHideKeyboard,
                         onOpenAllHistory = onOpenWordbook,
                         onRandom = {
@@ -329,25 +320,34 @@ fun LookupScreen(
                 }
 
                 else -> {
-                    // 按 resultVersion 重建 ScrollState(0)，保证每次查新词首帧即在顶部零跳动
+                    // 按 resultVersion 重建 LazyColumn 与页内折叠态，保证每次查新词首帧在顶部零跳动且大词条 120fps 虚拟化
                     key(ui.resultVersion) {
-                        val scrollState = rememberScrollState()
-                        Column(
+                        val entryResult = ui.result!!
+                        val entryViewState = rememberEntryViewState(ui.resultVersion)
+                        val primaryWord = entryResult.entries.firstOrNull()?.word.orEmpty()
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(scrollState)
                                 .windowInsetsPadding(WindowInsets.statusBars)
-                                .windowInsetsPadding(contentBottomInsets)
-                                .padding(horizontal = 16.dp)
-                                .padding(top = topPadding, bottom = bottomPadding),
+                                .windowInsetsPadding(contentBottomInsets),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = topPadding,
+                                bottom = bottomPadding,
+                            ),
                         ) {
-                            DictEntryContent(
-                                result = ui.result!!,
+                            dictEntryLazyItems(
+                                result = entryResult,
                                 settings = settings,
                                 savedNorms = savedNorms,
                                 note = savedEntry?.note.orEmpty(),
                                 pronunciationState = pronState,
+                                viewState = entryViewState,
+                                clipboard = clipboard,
+                                haptic = haptic,
                                 onPronounce = viewModel::pronounce,
+                                onPronounceSentence = viewModel::pronounceSentence,
                                 onToggleSave = viewModel::toggleFavorite,
                                 onJumpWord = { next ->
                                     keyboard?.hide()
@@ -356,6 +356,18 @@ fun LookupScreen(
                                 },
                                 onSaveNote = viewModel::saveNote,
                                 onNotice = viewModel::setNotice,
+                            )
+                        }
+                        if (primaryWord.isNotBlank()) {
+                            EntryNoteEditorHost(
+                                word = primaryWord,
+                                initialNote = savedEntry?.note.orEmpty(),
+                                visible = entryViewState.showNoteEditor,
+                                onDismiss = { entryViewState.showNoteEditor = false },
+                                onSave = { updated ->
+                                    viewModel.saveNote(primaryWord, updated)
+                                    entryViewState.showNoteEditor = false
+                                },
                             )
                         }
                     }
@@ -881,7 +893,6 @@ private fun IdleLookupContent(
     history: List<HistoryItem>,
     historyLoaded: Boolean,
     savedNorms: Set<String>,
-    dictLabel: String?,
     onSelectWord: (String) -> Unit,
     onOpenAllHistory: () -> Unit,
     onRandom: () -> Unit,
@@ -902,45 +913,6 @@ private fun IdleLookupContent(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "header-meta", contentType = "meta") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = dictLabel ?: "正在准备离线词库…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onRandom),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Casino,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.action_random_word),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
-
         when {
             history.isEmpty() && !historyLoaded -> {
                 // 首次安装尚无快照时留白等待 1~2ms 数据库读完，避免闪现空态后再跳变
@@ -951,7 +923,7 @@ private fun IdleLookupContent(
 
             history.isEmpty() -> {
                 item(key = "idle-empty", contentType = "empty") {
-                    Spacer(Modifier.height(48.dp))
+                    Spacer(Modifier.height(56.dp))
                     EmptyHint(
                         icon = Icons.Outlined.Search,
                         title = "输入英文单词、短语或中文",
@@ -970,16 +942,30 @@ private fun IdleLookupContent(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         EditorialSectionHeader(title = "最近查询")
-                        if (history.size > 15) {
-                            Text(
-                                text = "查看全部",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onOpenAllHistory)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onRandom),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Casino,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_random_word),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -1045,6 +1031,22 @@ private fun IdleLookupContent(
                                 }
                             }
                         }
+                        if (history.size > 15) {
+                            GroupDivider()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(onClick = onOpenAllHistory)
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "查看全部 ${history.size} 条记录",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1086,7 +1088,7 @@ private fun MissedLookupContent(
                 subtitle = if (suggestions.isNotEmpty()) {
                     if (isChinese) "点击下方任意词条查看完整释义与词频" else "可以看看下面相近拼写的词条"
                 } else {
-                    "如为冷门专业词，可在「偏好与词库」中导入完整 437 万词库"
+                    "已覆盖全部朗文词条与常用高频词，极冷门专科词可结合浏览器或 AI 检索"
                 },
             )
         }

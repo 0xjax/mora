@@ -32,8 +32,6 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
     private val _uiState = MutableStateFlow(LookupUiState())
     val uiState: StateFlow<LookupUiState> = _uiState.asStateFlow()
 
-    val dictMeta = deps.dictionaryEngine.meta
-    val isFullEdition = deps.dictionaryEngine.isFullEdition
     val history = deps.userDatabase.history
     val historyLoaded = deps.userDatabase.historyLoaded
     val savedWords = deps.userDatabase.savedWords
@@ -153,6 +151,10 @@ class LookupViewModel(private val deps: AppDependencies) : ViewModel() {
 
     fun pronounce(word: String, accent: PronAccent, slow: Boolean = false) {
         deps.pronunciationPlayer.speak(word, accent, slow = slow)
+    }
+
+    fun pronounceSentence(sentence: String, accent: PronAccent) {
+        deps.pronunciationPlayer.speakSentence(sentence, accent)
     }
 
     fun toggleFavorite(entry: DictEntry) {
