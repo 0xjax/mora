@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_search"
+        android:shortcutId="quick_search"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutShortLabel="@string/shortcut_search_short">
+        <intent
+            android:action="app.mora.action.QUICK_SEARCH"
+            android:targetClass="app.mora.MainActivity"
+            android:targetPackage="app.mora" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_clipboard"
+        android:shortcutId="clipboard_lookup"
+        android:shortcutLongLabel="@string/shortcut_clipboard_long"
+        android:shortcutShortLabel="@string/shortcut_clipboard_short">
+        <intent
+            android:action="app.mora.action.CLIPBOARD_LOOKUP"
+            android:targetClass="app.mora.MainActivity"
+            android:targetPackage="app.mora" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_wordbook"
+        android:shortcutId="open_wordbook"
+        android:shortcutLongLabel="@string/shortcut_wordbook_long"
+        android:shortcutShortLabel="@string/shortcut_wordbook_short">
+        <intent
+            android:action="app.mora.action.OPEN_WORDBOOK"
+            android:targetClass="app.mora.MainActivity"
+            android:targetPackage="app.mora" />
+    </shortcut>
+</shortcuts>

@@ -66,6 +66,17 @@ class CoreSuiteTest {
         assertEquals("1.3M", WordNormalizer.formatCompactCount(1_250_000))
         assertTrue(WordNormalizer.containsHan("妥协"))
         assertTrue(!WordNormalizer.containsHan("serendipity"))
+
+        // 剪贴板候选词克制提取：放行短词/短语/短中文，拦截 URL、邮箱、纯数字与长段落
+        assertEquals("serendipity", WordNormalizer.extractClipboardCandidate("  “serendipity.” "))
+        assertEquals("take off", WordNormalizer.extractClipboardCandidate("take   off"))
+        assertEquals("well-known", WordNormalizer.extractClipboardCandidate("well-known"))
+        assertEquals("妥协", WordNormalizer.extractClipboardCandidate("「妥协」"))
+        assertEquals(null, WordNormalizer.extractClipboardCandidate("https://example.com/word"))
+        assertEquals(null, WordNormalizer.extractClipboardCandidate("user@example.com"))
+        assertEquals(null, WordNormalizer.extractClipboardCandidate("123456"))
+        assertEquals(null, WordNormalizer.extractClipboardCandidate("this sentence has way too many words to lookup"))
+        assertEquals(null, WordNormalizer.extractClipboardCandidate("line1\nline2"))
     }
 
     @Test

@@ -1,5 +1,8 @@
 package app.mora
 
+import android.app.SearchManager
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -17,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import app.mora.core.search.WordNormalizer
 import app.mora.data.AppDependencies
 import app.mora.data.LocalAppDependencies
 import app.mora.data.store.ThemeMode
@@ -37,9 +42,24 @@ import app.mora.ui.settings.SettingsSheet
 import app.mora.ui.theme.MoraTheme
 import app.mora.ui.theme.themeBackgroundColor
 import app.mora.ui.wordbook.WordbookScreen
+import java.util.concurrent.atomic.AtomicLong
+
+private sealed interface MainCommand {
+    val seq: Long
+
+    data class LookupWord(val word: String, override val seq: Long) : MainCommand
+    data class FocusSearch(val notice: String? = null, override val seq: Long) : MainCommand
+    data class LookupRandom(override val seq: Long) : MainCommand
+    data class OpenWordbook(override val seq: Long) : MainCommand
+}
 
 class MainActivity : ComponentActivity() {
-    private val pendingLookupWord = mutableStateOf<String?>(null)
+    private val commandSeq = AtomicLong(0L)
+    private val pendingCommand = mutableStateOf<MainCommand?>(null)
+    private val clipboardCandidate = mutableStateOf<String?>(null)
+
+    private var pendingExplicitClipboardLookup = false
+    private var lastSeenClipTimestamp = Long.MIN_VALUE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyWindowBackground()
@@ -47,24 +67,110 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         handleIntent(intent)
         val deps = AppDependencies.get(applicationContext)
+        deps.startBackgroundWarmUp()
         setContent {
             MoraRoot(
                 deps = deps,
-                externalWord = pendingLookupWord.value,
-                onExternalWordConsumed = { pendingLookupWord.value = null },
+                pendingCommand = pendingCommand.value,
+                onCommandConsumed = { consumed ->
+                    if (pendingCommand.value?.seq == consumed.seq) {
+                        pendingCommand.value = null
+                    }
+                },
+                clipboardCandidate = clipboardCandidate.value,
+                onDismissClipboardCandidate = { clipboardCandidate.value = null },
             )
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIntent(intent)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+
+        // Android 10+ 要求窗口真正获得焦点后再读剪贴板，否则会静默返回空
+        if (pendingExplicitClipboardLookup) {
+            pendingExplicitClipboardLookup = false
+            val candidate = readClipboardText()?.let(WordNormalizer::extractClipboardCandidate)
+            if (candidate != null) {
+                clipboardCandidate.value = null
+                pendingCommand.value = MainCommand.LookupWord(candidate, commandSeq.incrementAndGet())
+            } else {
+                pendingCommand.value = MainCommand.FocusSearch(
+                    notice = "剪贴板暂无适合查词的英文或中文短语",
+                    seq = commandSeq.incrementAndGet(),
+                )
+            }
+            return
+        }
+
+        // 克制检测：仅在开启开关且剪贴板时间戳变化时读取一次，杜绝切回 App 反复触发系统粘贴提示
+        val settings = AppDependencies.get(applicationContext).settingsStore.current()
+        if (!settings.clipboardQuickLookup) {
+            clipboardCandidate.value = null
+            return
+        }
+        val cm = getSystemService(ClipboardManager::class.java) ?: return
+        val desc = cm.primaryClipDescription ?: return
+        if (!desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return
+        val ts = desc.timestamp
+        if (ts == lastSeenClipTimestamp) return
+        lastSeenClipTimestamp = ts
+
+        val candidate = readClipboardText()?.let(WordNormalizer::extractClipboardCandidate)
+        clipboardCandidate.value = candidate
+    }
+
+    private fun readClipboardText(): String? = runCatching {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return null
+        val clip = cm.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        clip.getItemAt(0)?.coerceToText(this)?.toString()
+    }.getOrNull()
+
     private fun handleIntent(intent: Intent?) {
-        val word = intent?.getStringExtra(EXTRA_LOOKUP_WORD)?.trim()
+        if (intent == null) return
+        when (intent.action) {
+            ACTION_QUICK_SEARCH -> {
+                pendingCommand.value = MainCommand.FocusSearch(seq = commandSeq.incrementAndGet())
+                return
+            }
+
+            ACTION_CLIPBOARD_LOOKUP -> {
+                pendingExplicitClipboardLookup = true
+                if (hasWindowFocus()) {
+                    onWindowFocusChanged(true)
+                }
+                return
+            }
+
+            ACTION_RANDOM_LOOKUP -> {
+                pendingCommand.value = MainCommand.LookupRandom(commandSeq.incrementAndGet())
+                return
+            }
+
+            ACTION_OPEN_WORDBOOK -> {
+                pendingCommand.value = MainCommand.OpenWordbook(commandSeq.incrementAndGet())
+                return
+            }
+
+            Intent.ACTION_SEARCH -> {
+                val query = intent.getStringExtra(SearchManager.QUERY)?.trim()
+                if (!query.isNullOrEmpty()) {
+                    pendingCommand.value = MainCommand.LookupWord(query, commandSeq.incrementAndGet())
+                    return
+                }
+            }
+        }
+
+        val word = intent.getStringExtra(EXTRA_LOOKUP_WORD)?.trim()
         if (!word.isNullOrEmpty()) {
-            pendingLookupWord.value = word
+            pendingCommand.value = MainCommand.LookupWord(word, commandSeq.incrementAndGet())
         }
     }
 
@@ -87,14 +193,20 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_LOOKUP_WORD = "mora_lookup_word"
+        const val ACTION_QUICK_SEARCH = "app.mora.action.QUICK_SEARCH"
+        const val ACTION_CLIPBOARD_LOOKUP = "app.mora.action.CLIPBOARD_LOOKUP"
+        const val ACTION_RANDOM_LOOKUP = "app.mora.action.RANDOM_LOOKUP"
+        const val ACTION_OPEN_WORDBOOK = "app.mora.action.OPEN_WORDBOOK"
     }
 }
 
 @Composable
 private fun MoraRoot(
     deps: AppDependencies,
-    externalWord: String?,
-    onExternalWordConsumed: () -> Unit,
+    pendingCommand: MainCommand?,
+    onCommandConsumed: (MainCommand) -> Unit,
+    clipboardCandidate: String?,
+    onDismissClipboardCandidate: () -> Unit,
 ) {
     val settings by deps.settingsStore.state.collectAsStateWithLifecycle()
     val darkTheme = when (settings.themeMode) {
@@ -115,8 +227,10 @@ private fun MoraRoot(
             CompositionLocalProvider(LocalAppDependencies provides deps) {
                 MoraNavHost(
                     deps = deps,
-                    externalWord = externalWord,
-                    onExternalWordConsumed = onExternalWordConsumed,
+                    pendingCommand = pendingCommand,
+                    onCommandConsumed = onCommandConsumed,
+                    clipboardCandidate = clipboardCandidate,
+                    onDismissClipboardCandidate = onDismissClipboardCandidate,
                 )
             }
         }
@@ -126,19 +240,46 @@ private fun MoraRoot(
 @Composable
 private fun MoraNavHost(
     deps: AppDependencies,
-    externalWord: String?,
-    onExternalWordConsumed: () -> Unit,
+    pendingCommand: MainCommand?,
+    onCommandConsumed: (MainCommand) -> Unit,
+    clipboardCandidate: String?,
+    onDismissClipboardCandidate: () -> Unit,
 ) {
     val navController = rememberNavController()
     val lookupViewModel: LookupViewModel = viewModel(factory = LookupViewModel.Factory(deps))
     var showSettings by remember { mutableStateOf(false) }
+    var focusTriggerSeq by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(externalWord) {
-        if (!externalWord.isNullOrBlank()) {
-            navController.popBackStack("lookup", inclusive = false)
-            lookupViewModel.submitQuery(externalWord, pushStack = false)
-            onExternalWordConsumed()
+    LaunchedEffect(pendingCommand) {
+        val cmd = pendingCommand ?: return@LaunchedEffect
+        when (cmd) {
+            is MainCommand.LookupWord -> {
+                showSettings = false
+                navController.popBackStack("lookup", inclusive = false)
+                lookupViewModel.submitQuery(cmd.word, pushStack = false)
+            }
+
+            is MainCommand.FocusSearch -> {
+                showSettings = false
+                navController.popBackStack("lookup", inclusive = false)
+                cmd.notice?.let(lookupViewModel::setNotice)
+                focusTriggerSeq = cmd.seq
+            }
+
+            is MainCommand.LookupRandom -> {
+                showSettings = false
+                navController.popBackStack("lookup", inclusive = false)
+                lookupViewModel.lookupRandom()
+            }
+
+            is MainCommand.OpenWordbook -> {
+                showSettings = false
+                if (navController.currentDestination?.route != "wordbook") {
+                    navController.navigate("wordbook") { launchSingleTop = true }
+                }
+            }
         }
+        onCommandConsumed(cmd)
     }
 
     NavHost(
@@ -154,6 +295,9 @@ private fun MoraNavHost(
         composable("lookup") {
             LookupScreen(
                 viewModel = lookupViewModel,
+                focusTriggerSeq = focusTriggerSeq,
+                clipboardCandidate = clipboardCandidate,
+                onDismissClipboardCandidate = onDismissClipboardCandidate,
                 onOpenWordbook = { navController.navigate("wordbook") },
                 onOpenSettings = { showSettings = true },
             )

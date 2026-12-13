@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Casino
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentPasteSearch
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
@@ -123,6 +124,9 @@ import java.util.Locale
 @Composable
 fun LookupScreen(
     viewModel: LookupViewModel,
+    focusTriggerSeq: Long = 0L,
+    clipboardCandidate: String? = null,
+    onDismissClipboardCandidate: () -> Unit = {},
     onOpenWordbook: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -171,6 +175,20 @@ fun LookupScreen(
     }
 
     val showSuggestions = searchFocused && ui.suggestions.isNotEmpty()
+    val visibleClipboardWord = clipboardCandidate?.takeIf {
+        !showSuggestions && !it.equals(currentWord, ignoreCase = true)
+    }
+
+    // 桌面搜索框组件 / 快捷方式触发的自动聚焦（带全选旧词）
+    LaunchedEffect(focusTriggerSeq) {
+        if (focusTriggerSeq > 0L) {
+            if (textFieldValue.text.isNotEmpty()) {
+                textFieldValue = textFieldValue.copy(selection = TextRange(0, textFieldValue.text.length))
+            }
+            searchFocusRequester.requestFocus()
+            keyboard?.show()
+        }
+    }
 
     // 若用户开启「启动自动聚焦搜索框」，首次进入空态首页时自动拉起键盘
     LaunchedEffect(Unit) {
@@ -507,6 +525,24 @@ fun LookupScreen(
 
             if (!isBottomBar) {
                 AnimatedVisibility(
+                    visible = visibleClipboardWord != null,
+                    enter = fadeIn() + slideInVertically { -it / 4 },
+                    exit = fadeOut() + slideOutVertically { -it / 4 },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) {
+                    visibleClipboardWord?.let { word ->
+                        ClipboardQuickLookupChip(
+                            word = word,
+                            onLookup = {
+                                onDismissClipboardCandidate()
+                                submitAndHideKeyboard(word)
+                            },
+                            onDismiss = onDismissClipboardCandidate,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
                     visible = showSuggestions,
                     enter = fadeIn() + slideInVertically { -it / 4 },
                     exit = fadeOut() + slideOutVertically { -it / 4 },
@@ -532,6 +568,23 @@ fun LookupScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                AnimatedVisibility(
+                    visible = visibleClipboardWord != null,
+                    enter = fadeIn() + slideInVertically { it / 4 },
+                    exit = fadeOut() + slideOutVertically { it / 4 },
+                ) {
+                    visibleClipboardWord?.let { word ->
+                        ClipboardQuickLookupChip(
+                            word = word,
+                            onLookup = {
+                                onDismissClipboardCandidate()
+                                submitAndHideKeyboard(word)
+                            },
+                            onDismiss = onDismissClipboardCandidate,
+                        )
+                    }
+                }
+
                 AnimatedVisibility(
                     visible = showSuggestions,
                     enter = fadeIn() + slideInVertically { it / 4 },
@@ -597,6 +650,55 @@ fun LookupScreen(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardQuickLookupChip(
+    word: String,
+    onLookup: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onLookup),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentPasteSearch,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "查剪贴板 “$word”",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "关闭剪贴板提示",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                    modifier = Modifier.size(15.dp),
+                )
             }
         }
     }

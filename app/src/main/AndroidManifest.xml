@@ -29,16 +29,25 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 支持外部阅读器（KOReader / Moon+ / AnkiDroid 等）外挂查词协议 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- 跨应用划词瞬查透明底卡：在浏览器/阅读器内选中文字直接弹出 0ms 原生释义。 -->
+        <!-- 跨应用划词/控制中心瞬查透明底卡：不切出原阅读界面 0ms 弹出原生释义。 -->
         <activity
             android:name=".LookupOverlayActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/overlay_action_label"
-            android:theme="@style/Theme.Mora.Overlay">
+            android:theme="@style/Theme.Mora.Overlay"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -50,6 +59,31 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- 桌面极简搜索框小组件（Material You 动态取色） -->
+        <receiver
+            android:name=".widget.MoraSearchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_search_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/mora_search_widget_info" />
+        </receiver>
+
+        <!-- 下拉控制中心「Mora 瞬查」磁贴 -->
+        <service
+            android:name=".tile.MoraQuickLookupTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_mora"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

@@ -2,6 +2,7 @@
 
 package app.mora
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentPasteSearch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Icon
@@ -75,36 +77,43 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.mora.core.model.DictEntry
+import app.mora.core.model.DictSuggestion
 import app.mora.core.model.LookupResult
 import app.mora.core.search.WordNormalizer
 import app.mora.data.AppDependencies
 import app.mora.data.store.ThemeMode
+import app.mora.ui.components.GroupDivider
+import app.mora.ui.components.GroupSurface
 import app.mora.ui.entry.DictEntryContent
 import app.mora.ui.theme.MoraTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 跨应用透明悬浮瞬查 Activity：接收系统 `ACTION_PROCESS_TEXT` / `ACTION_SEND`，
- * 不切出原阅读界面，底部浮出圆角卡片 0ms 呈现原生 TLD 释义、发音、笔记与收藏，
- * 支持顶部把手跟手下滑关闭与卡片内直接改词再查。
+ * 跨应用透明悬浮瞬查 Activity：
+ *   - 接收系统 `ACTION_PROCESS_TEXT` / `ACTION_SEND` 划词直查；
+ *   - 接收控制中心磁贴 `EXTRA_START_IN_SEARCH_MODE` 弹出带输入联想的瞬查底卡；
+ *   - 支持顶部把手跟手下滑关闭、卡片内实时改词联想与一键查剪贴板。
  */
 class LookupOverlayActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        val startInSearchMode = intent?.getBooleanExtra(EXTRA_START_IN_SEARCH_MODE, false) == true
         val initialWord = extractSelectedText(intent)
-        if (initialWord.isBlank()) {
+        if (initialWord.isBlank() && !startInSearchMode) {
             finish()
             return
         }
@@ -127,11 +136,16 @@ class LookupOverlayActivity : ComponentActivity() {
                 OverlayLookupCard(
                     deps = deps,
                     initialWord = initialWord,
+                    startInSearchMode = startInSearchMode,
                     onDismiss = { finish() },
                     onOpenInMain = { word ->
                         startActivity(
                             Intent(this, MainActivity::class.java).apply {
-                                putExtra(MainActivity.EXTRA_LOOKUP_WORD, word)
+                                if (word.isNotBlank()) {
+                                    putExtra(MainActivity.EXTRA_LOOKUP_WORD, word)
+                                } else {
+                                    action = MainActivity.ACTION_QUICK_SEARCH
+                                }
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             },
                         )
@@ -148,15 +162,21 @@ class LookupOverlayActivity : ComponentActivity() {
             ?: return ""
         return raw.trim().lineSequence().firstOrNull().orEmpty().trim().take(80)
     }
+
+    companion object {
+        const val EXTRA_START_IN_SEARCH_MODE = "mora_overlay_search_mode"
+    }
 }
 
 @Composable
 private fun OverlayLookupCard(
     deps: AppDependencies,
     initialWord: String,
+    startInSearchMode: Boolean,
     onDismiss: () -> Unit,
     onOpenInMain: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val settings by deps.settingsStore.state.collectAsStateWithLifecycle()
     val savedWords by deps.userDatabase.savedWords.collectAsStateWithLifecycle()
     val pronState by deps.pronunciationPlayer.state.collectAsStateWithLifecycle()
@@ -173,8 +193,9 @@ private fun OverlayLookupCard(
     var result by remember { mutableStateOf<LookupResult?>(null) }
     var resultVersion by remember { mutableLongStateOf(0L) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var editingQuery by remember { mutableStateOf(false) }
+    var editingQuery by remember { mutableStateOf(startInSearchMode || initialWord.isBlank()) }
     var queryDraft by remember { mutableStateOf(initialWord) }
+    var draftSuggestions by remember { mutableStateOf<List<DictSuggestion>>(emptyList()) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -184,6 +205,7 @@ private fun OverlayLookupCard(
     }
 
     LaunchedEffect(currentQuery) {
+        if (currentQuery.isBlank()) return@LaunchedEffect
         val res = deps.dictionaryEngine.lookup(currentQuery)
         result = res
         resultVersion++
@@ -196,6 +218,14 @@ private fun OverlayLookupCard(
         }
     }
 
+    LaunchedEffect(editingQuery, queryDraft) {
+        if (!editingQuery || queryDraft.isBlank()) {
+            draftSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        draftSuggestions = deps.dictionaryEngine.suggestPrefix(queryDraft, limit = 6)
+    }
+
     LaunchedEffect(notice) {
         if (notice != null) {
             delay(1800L)
@@ -205,7 +235,9 @@ private fun OverlayLookupCard(
 
     LaunchedEffect(editingQuery) {
         if (editingQuery) {
-            queryDraft = currentQuery
+            if (currentQuery.isNotBlank() && queryDraft.isBlank()) {
+                queryDraft = currentQuery
+            }
             searchFocusRequester.requestFocus()
             keyboard?.show()
         }
@@ -220,7 +252,7 @@ private fun OverlayLookupCard(
 
     BackHandler {
         when {
-            editingQuery -> {
+            editingQuery && result != null -> {
                 editingQuery = false
                 keyboard?.hide()
             }
@@ -238,6 +270,7 @@ private fun OverlayLookupCard(
     }
     val activeWord = result?.entries?.firstOrNull()?.word ?: currentQuery
     val activeSavedEntry = remember(savedWords, activeWord) {
+        if (activeWord.isBlank()) return@remember null
         val norm = WordNormalizer.normalizeKey(activeWord)
         savedWords.firstOrNull { it.norm == norm }
     }
@@ -246,10 +279,26 @@ private fun OverlayLookupCard(
         val clean = next.trim()
         if (clean.isEmpty()) return
         editingQuery = false
+        draftSuggestions = emptyList()
         keyboard?.hide()
-        if (!clean.equals(currentQuery, ignoreCase = true)) {
+        if (currentQuery.isNotBlank() && !clean.equals(currentQuery, ignoreCase = true)) {
             stack.add(currentQuery)
-            currentQuery = clean
+        }
+        currentQuery = clean
+        queryDraft = clean
+    }
+
+    fun lookupFromClipboard() {
+        val raw = runCatching {
+            val cm = context.getSystemService(ClipboardManager::class.java) ?: return@runCatching null
+            val clip = cm.primaryClip ?: return@runCatching null
+            if (clip.itemCount > 0) clip.getItemAt(0)?.coerceToText(context)?.toString() else null
+        }.getOrNull()
+        val candidate = WordNormalizer.extractClipboardCandidate(raw)
+        if (candidate != null) {
+            jumpWord(candidate)
+        } else {
+            notice = "剪贴板暂无可查词条"
         }
     }
 
@@ -387,7 +436,7 @@ private fun OverlayLookupCard(
                             }
                         } else {
                             Text(
-                                text = "Mora",
+                                text = "Mora 瞬查",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -395,7 +444,21 @@ private fun OverlayLookupCard(
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = { editingQuery = !editingQuery },
+                                onClick = ::lookupFromClipboard,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentPasteSearch,
+                                    contentDescription = "查剪贴板",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    editingQuery = !editingQuery
+                                    if (editingQuery) queryDraft = currentQuery
+                                },
                                 modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
@@ -420,44 +483,89 @@ private fun OverlayLookupCard(
                     }
                 }
 
-                // 卡片内轻量改词输入栏（无需跳出原阅读器即可修正拼写或追查短语）
+                // 卡片内轻量搜索输入栏 + 即时联想（控制中心磁贴唤起时默认展开）
                 AnimatedVisibility(visible = editingQuery) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            BasicTextField(
-                                value = queryDraft,
-                                onValueChange = { queryDraft = it },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.None,
-                                    autoCorrectEnabled = false,
-                                    imeAction = ImeAction.Search,
-                                ),
-                                keyboardActions = KeyboardActions(onSearch = { jumpWord(queryDraft) }),
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(searchFocusRequester),
-                            )
-                            TextButton(
-                                onClick = { jumpWord(queryDraft) },
-                                enabled = queryDraft.isNotBlank(),
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .padding(start = 14.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("查词")
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (queryDraft.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.search_placeholder),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = queryDraft,
+                                        onValueChange = { queryDraft = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.None,
+                                            autoCorrectEnabled = false,
+                                            imeAction = ImeAction.Search,
+                                        ),
+                                        keyboardActions = KeyboardActions(onSearch = { jumpWord(queryDraft) }),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(searchFocusRequester),
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { jumpWord(queryDraft) },
+                                    enabled = queryDraft.isNotBlank(),
+                                ) {
+                                    Text("查词")
+                                }
+                            }
+                        }
+
+                        if (draftSuggestions.isNotEmpty()) {
+                            GroupSurface {
+                                draftSuggestions.forEachIndexed { idx, sug ->
+                                    if (idx > 0) GroupDivider(start = 14.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { jumpWord(sug.word) }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = sug.word,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (sug.brief.isNotBlank()) {
+                                            Text(
+                                                text = sug.brief,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -481,56 +589,58 @@ private fun OverlayLookupCard(
                 }
 
                 // 词条正文区（最大 58% 屏高，横屏/小屏自适应不溢出）
-                key(resultVersion) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = maxBodyHeight)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        val res = result
-                        when {
-                            res == null -> Spacer(Modifier.height(120.dp))
-                            res.entries.isEmpty() -> {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 20.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.SearchOff,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                    Text(
-                                        text = "未找到 “${res.query}”",
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                    res.suggestions.take(4).forEach { sug ->
-                                        TextButton(onClick = { jumpWord(sug.word) }) {
-                                            Text("${sug.word}  ${sug.brief}", maxLines = 1)
+                if (result != null || currentQuery.isNotBlank()) {
+                    key(resultVersion) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = maxBodyHeight)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            val res = result
+                            when {
+                                res == null -> Spacer(Modifier.height(100.dp))
+                                res.entries.isEmpty() -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SearchOff,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                        Text(
+                                            text = "未找到 “${res.query}”",
+                                            style = MaterialTheme.typography.titleSmall,
+                                        )
+                                        res.suggestions.take(4).forEach { sug ->
+                                            TextButton(onClick = { jumpWord(sug.word) }) {
+                                                Text("${sug.word}  ${sug.brief}", maxLines = 1)
+                                            }
                                         }
                                     }
                                 }
-                            }
 
-                            else -> {
-                                DictEntryContent(
-                                    result = res,
-                                    settings = settings,
-                                    savedNorms = savedNorms,
-                                    note = activeSavedEntry?.note.orEmpty(),
-                                    pronunciationState = pronState,
-                                    onPronounce = deps.pronunciationPlayer::speak,
-                                    onToggleSave = ::toggleSave,
-                                    onJumpWord = ::jumpWord,
-                                    onSaveNote = ::saveNote,
-                                    onNotice = { notice = it },
-                                    compact = true,
-                                )
+                                else -> {
+                                    DictEntryContent(
+                                        result = res,
+                                        settings = settings,
+                                        savedNorms = savedNorms,
+                                        note = activeSavedEntry?.note.orEmpty(),
+                                        pronunciationState = pronState,
+                                        onPronounce = deps.pronunciationPlayer::speak,
+                                        onToggleSave = ::toggleSave,
+                                        onJumpWord = ::jumpWord,
+                                        onSaveNote = ::saveNote,
+                                        onNotice = { notice = it },
+                                        compact = true,
+                                    )
+                                }
                             }
                         }
                     }

@@ -24,6 +24,7 @@ data class MoraSettings(
     val primaryAccent: PronAccent = PronAccent.US,
     val autoPronounce: Boolean = false,
     val autoFocusSearch: Boolean = false,
+    val clipboardQuickLookup: Boolean = true,
     val showLookupMetrics: Boolean = false,
     val searchBarPlacement: SearchBarPlacement = SearchBarPlacement.BOTTOM,
     val showExams: Boolean = true,
@@ -56,6 +57,7 @@ class SettingsStore(context: Context) {
             putString(KEY_ACCENT, next.primaryAccent.name)
             putBoolean(KEY_AUTO_PRON, next.autoPronounce)
             putBoolean(KEY_AUTO_FOCUS, next.autoFocusSearch)
+            putBoolean(KEY_CLIPBOARD_QUICK, next.clipboardQuickLookup)
             putBoolean(KEY_SHOW_METRICS, next.showLookupMetrics)
             putString(KEY_SEARCH_POS, next.searchBarPlacement.name)
             putBoolean(KEY_SHOW_EXAMS, next.showExams)
@@ -75,6 +77,7 @@ class SettingsStore(context: Context) {
         primaryAccent = enumOrDefault(prefs.getString(KEY_ACCENT, null), PronAccent.US),
         autoPronounce = prefs.getBoolean(KEY_AUTO_PRON, false),
         autoFocusSearch = prefs.getBoolean(KEY_AUTO_FOCUS, false),
+        clipboardQuickLookup = prefs.getBoolean(KEY_CLIPBOARD_QUICK, true),
         showLookupMetrics = prefs.getBoolean(KEY_SHOW_METRICS, false),
         searchBarPlacement = enumOrDefault(prefs.getString(KEY_SEARCH_POS, null), SearchBarPlacement.BOTTOM),
         showExams = prefs.getBoolean(KEY_SHOW_EXAMS, true),
@@ -97,6 +100,7 @@ class SettingsStore(context: Context) {
         const val KEY_ACCENT = "primary_accent"
         const val KEY_AUTO_PRON = "auto_pronounce"
         const val KEY_AUTO_FOCUS = "auto_focus_search"
+        const val KEY_CLIPBOARD_QUICK = "clipboard_quick_lookup"
         const val KEY_SHOW_METRICS = "show_lookup_metrics"
         const val KEY_SEARCH_POS = "search_placement"
         const val KEY_SHOW_EXAMS = "show_exams"

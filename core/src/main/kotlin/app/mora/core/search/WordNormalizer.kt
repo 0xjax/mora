@@ -54,6 +54,50 @@ object WordNormalizer {
         input.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
 
     /**
+     * 从剪贴板原始文本中克制提取适合一键查词的短词/短语；
+     * 自动过滤链接、邮箱、路径、纯数字及长段落，避免误打扰。
+     */
+    fun extractClipboardCandidate(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.contains('\n') || trimmed.contains('\r')) return null
+        val lower = trimmed.lowercase()
+        if (
+            lower.contains("://") ||
+            lower.startsWith("www.") ||
+            lower.contains('@') ||
+            lower.contains('/') ||
+            lower.contains('\\')
+        ) {
+            return null
+        }
+
+        val cleaned = trimmed
+            .trim { it in "\"'“”‘’()[]{}《》【】「」『』.,!?;:，。！？；：" }
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return null
+
+        if (containsHan(cleaned)) {
+            if (cleaned.length !in 1..8) return null
+            return if (cleaned.all {
+                    Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN ||
+                        it in 'A'..'Z' || it in 'a'..'z'
+                }
+            ) {
+                cleaned
+            } else {
+                null
+            }
+        }
+
+        if (cleaned.length !in 2..48) return null
+        val words = cleaned.split(' ')
+        if (words.size > 4) return null
+        val validToken = Regex("[A-Za-z]+(?:['’-][A-Za-z]+)*")
+        return if (words.all { validToken.matches(it) }) cleaned else null
+    }
+
+    /**
      * 生成给定英文词的原型候选列表（按命中优先级排序，不含原词本身）。
      * 用于核心库未收录变形词或输入屈折形式时自动归并到原型。
      */

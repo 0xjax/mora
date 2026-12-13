@@ -131,8 +131,8 @@ class DictSqlWriter {
     insertMeta.run("entryCount", String(this.total));
     insertMeta.run("blockCount", String(this.blockId));
 
+    // NOTE: 端侧全部按 norm + rank 检索，省略冗余的 key 单列索引可为全量库瘦身约 160 MB。
     this.db.exec("CREATE INDEX idx_keys_norm ON keys (norm, rank);");
-    this.db.exec("CREATE INDEX idx_keys_key ON keys (key);");
     this.db.exec("ANALYZE;");
     this.db.close();
     return { sizeBytes: statSync(this.path).size, blocks: this.blockId, total: this.total };

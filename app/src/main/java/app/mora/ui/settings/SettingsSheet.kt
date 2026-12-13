@@ -207,6 +207,10 @@ fun SettingsSheet(
                         deps.settingsStore.update { it.copy(autoFocusSearch = v) }
                     }
                     GroupDivider()
+                    ToggleRow("新剪贴板词条浮现直查胶囊", settings.clipboardQuickLookup) { v ->
+                        deps.settingsStore.update { it.copy(clipboardQuickLookup = v) }
+                    }
+                    GroupDivider()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

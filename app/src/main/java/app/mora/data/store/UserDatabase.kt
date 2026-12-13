@@ -33,6 +33,12 @@ data class SavedWord(
     val updatedAt: Long,
 )
 
+data class SavedWordUpsert(
+    val word: String,
+    val brief: String,
+    val note: String? = null,
+)
+
 /**
  * 本地用户数据库（查词历史、收藏生词本、个人笔记）。
  *
@@ -238,6 +244,125 @@ class UserDatabase(context: Context) {
                 stmt.step()
             }
             refreshSavedLocked(conn)
+        }
+    }
+
+    /** 单事务批量合并生词（供欧路分页同步使用，避免逐条写库引发百次整页重组）。 */
+    suspend fun upsertSavedBatch(
+        items: List<SavedWordUpsert>,
+        eudicSynced: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val conn = ensureOpenLocked()
+            conn.execSQL("BEGIN IMMEDIATE")
+            try {
+                for (item in items) {
+                    val norm = WordNormalizer.normalizeKey(item.word)
+                    if (norm.isEmpty()) continue
+                    val existingNote = conn.prepare("SELECT note FROM saved_words WHERE norm = ?").use { stmt ->
+                        stmt.bindText(1, norm)
+                        if (stmt.step()) stmt.getText(0) else null
+                    }
+                    val finalNote = item.note ?: existingNote.orEmpty()
+                    conn.prepare(
+                        """
+                        INSERT INTO saved_words (norm, word, brief, note, eudic_synced, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(norm) DO UPDATE SET
+                            word = excluded.word,
+                            brief = CASE WHEN excluded.brief != '' THEN excluded.brief ELSE saved_words.brief END,
+                            note = excluded.note,
+                            eudic_synced = excluded.eudic_synced,
+                            updated_at = excluded.updated_at
+                        """.trimIndent(),
+                    ).use { stmt ->
+                        stmt.bindText(1, norm)
+                        stmt.bindText(2, item.word)
+                        stmt.bindText(3, item.brief)
+                        stmt.bindText(4, finalNote)
+                        stmt.bindInt(5, if (eudicSynced) 1 else 0)
+                        stmt.bindLong(6, now)
+                        stmt.bindLong(7, now)
+                        stmt.step()
+                    }
+                }
+                conn.execSQL("COMMIT")
+            } catch (err: Throwable) {
+                runCatching { conn.execSQL("ROLLBACK") }
+                throw err
+            }
+            refreshSavedLocked(conn)
+        }
+    }
+
+    /** 单事务批量标记欧路同步状态。 */
+    suspend fun markEudicSyncedBatch(words: List<String>, synced: Boolean) = withContext(Dispatchers.IO) {
+        if (words.isEmpty()) return@withContext
+        synchronized(lock) {
+            val conn = ensureOpenLocked()
+            conn.execSQL("BEGIN IMMEDIATE")
+            try {
+                for (word in words) {
+                    val norm = WordNormalizer.normalizeKey(word)
+                    if (norm.isEmpty()) continue
+                    conn.prepare("UPDATE saved_words SET eudic_synced = ? WHERE norm = ?").use { stmt ->
+                        stmt.bindInt(1, if (synced) 1 else 0)
+                        stmt.bindText(2, norm)
+                        stmt.step()
+                    }
+                }
+                conn.execSQL("COMMIT")
+            } catch (err: Throwable) {
+                runCatching { conn.execSQL("ROLLBACK") }
+                throw err
+            }
+            refreshSavedLocked(conn)
+        }
+    }
+
+    /** 无损恢复已删生词（支撑 Snackbar 撤销）。 */
+    suspend fun restoreSaved(item: SavedWord) = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val conn = ensureOpenLocked()
+            conn.prepare(
+                """
+                INSERT OR REPLACE INTO saved_words (norm, word, brief, note, eudic_synced, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { stmt ->
+                stmt.bindText(1, item.norm)
+                stmt.bindText(2, item.word)
+                stmt.bindText(3, item.brief)
+                stmt.bindText(4, item.note)
+                stmt.bindInt(5, if (item.eudicSynced) 1 else 0)
+                stmt.bindLong(6, item.createdAt)
+                stmt.bindLong(7, item.updatedAt)
+                stmt.step()
+            }
+            refreshSavedLocked(conn)
+        }
+    }
+
+    /** 无损恢复已删查词历史（支撑 Snackbar 撤销）。 */
+    suspend fun restoreHistory(item: HistoryItem) = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val conn = ensureOpenLocked()
+            conn.prepare(
+                """
+                INSERT OR REPLACE INTO lookup_history (norm, word, brief, count, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).use { stmt ->
+                stmt.bindText(1, item.norm)
+                stmt.bindText(2, item.word)
+                stmt.bindText(3, item.brief)
+                stmt.bindInt(4, item.count)
+                stmt.bindLong(5, item.updatedAt)
+                stmt.step()
+            }
+            refreshHistoryLocked(conn)
         }
     }
 

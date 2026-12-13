@@ -15,4 +15,15 @@
     <string name="action_open_in_mora">在 Mora 中打开</string>
     <string name="action_sync_eudic">同步欧路</string>
     <string name="tune_title">偏好与词库</string>
+    <string name="widget_search_label">Mora 搜索框</string>
+    <string name="widget_search_hint">Mora · 离线查词</string>
+    <string name="widget_search_desc">在桌面一键直达 Mora 离线词典，支持剪贴板瞬查与随机一词</string>
+    <string name="widget_action_clipboard">查剪贴板</string>
+    <string name="qs_tile_label">Mora 瞬查</string>
+    <string name="shortcut_search_short">立即查词</string>
+    <string name="shortcut_search_long">打开 Mora 并立即输入查词</string>
+    <string name="shortcut_clipboard_short">查剪贴板</string>
+    <string name="shortcut_clipboard_long">直查剪贴板里的单词或短语</string>
+    <string name="shortcut_wordbook_short">词本与历史</string>
+    <string name="shortcut_wordbook_long">打开收藏生词本与查词历史</string>
 </resources>
