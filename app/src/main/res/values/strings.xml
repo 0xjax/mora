@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mora</string>
+    <string name="overlay_action_label">Mora 查词</string>
+    <string name="search_placeholder">输入单词或短语…</string>
+    <string name="common_retry">重试</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_save">保存</string>
+    <string name="common_clear">清空</string>
+    <string name="common_close">关闭</string>
+    <string name="wordbook_title">词本与历史</string>
+    <string name="tab_favorites">收藏</string>
+    <string name="tab_history">历史</string>
+    <string name="action_random_word">随便看一词</string>
+    <string name="action_open_in_mora">在 Mora 中打开</string>
+    <string name="action_sync_eudic">同步欧路</string>
+    <string name="tune_title">偏好与词库</string>
+</resources>

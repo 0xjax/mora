@@ -1,0 +1,44 @@
+# 仓库根 = Gradle 工程根，另有 Bun 离线词典编译器。
+
+# Gradle / Kotlin / Bun 构建产物
+build/
+node_modules/
+.gradle/
+.kotlin/
+local.properties
+.idea/
+*.iml
+
+# 签名与产物
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.apk
+*.pem
+
+# 词典原始与大体积全量编译库（版权/体积不进 Git；核心轻量库允许随仓库或按需构建）
+dict-data/
+*.mdx
+*.mdd
+*.dict.db
+app/src/main/assets/tld-core.db
+
+# 系统与编辑器的杂物
+.DS_Store
+*.orig.*
+*.tmp
+*.temp
+*.log
+logs/
+
+# 本地开发
+.local/
+*.local.*
+*.local.json
+.worktrees/
+
+# 环境变量
+.env*
+!.env.example

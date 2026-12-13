@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 极简几何 M + 音拍圆点：位于安全区内，适配 Material You 单色层 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M31,72V39L54,58L77,39V72"
+        android:strokeWidth="6.5"
+        android:strokeColor="#F4FBF9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#7CFCE6"
+        android:pathData="M54,32m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+</vector>
