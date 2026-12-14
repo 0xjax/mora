@@ -38,8 +38,9 @@ bun run dict:build                  # 双源编译内置一体库（完整 LDOCE
 - **版权与隐私边界**：
   - 原始 `.mdx` 与编译产物 `tld-core.db` 不入 Git。
   - 欧路词典同步只走官方 OpenAPI（`https://api.frdic.com/api/open/v1`），Token 经 Android Keystore AES-GCM 加密存储，禁止写入日志、提交或明文导出。
+  - 禁止读取 `.env`、`.env.*`、私钥或任何秘密文件；禁止在日志、注释、提交、工具输出或命令参数中暴露凭据/Token，需要环境变量值时直接向用户索取。
 - **构建与验收流程**：
-  - 修改后先执行 `.\scripts\build.ps1`；未指定安装目标时构建后询问模拟器还是真机，禁止自动启动模拟器；明确目标后再 `install/run`（真机设 `ANDROID_SERIAL`）。
+  - 修改后先执行 `.\scripts\build.ps1`；未指定安装目标时构建后询问模拟器还是真机，禁止自动启动模拟器；明确目标后再 `install/run`（真机设 `ANDROID_SERIAL`）。`adb devices` 无条目先查 `adb mdns services`，禁止 `reboot`、`fastboot`、`su`、`pm clear`、`uninstall` 或跨应用系统改动。
   - `check` 与提交解耦：未经明确要求禁止运行测试、`check` 或自动化实测；仅在要求完整验证或发布前执行一次，普通 UI 调整、局部修复与连续修正不执行。
   - 未经用户明确要求，构建装机后禁止点击、截屏、dump UI 或抓日志。
-  - 注释用中文，标签仅用 `CRITICAL` / `WARNING` / `TODO` / `NOTE`；提交信息遵循英文 Conventional Commits。
+  - 注释用中文，标签仅用 `CRITICAL` / `WARNING` / `TODO` / `NOTE`；提交信息遵循英文 Conventional Commits；`git commit`、push、merge、rebase、reset、删分支/标签及历史改写均需用户明确确认。
