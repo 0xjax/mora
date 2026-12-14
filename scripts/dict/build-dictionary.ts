@@ -49,7 +49,7 @@ const limitArg = argv.find((a) => a.startsWith("--limit="))?.slice("--limit=".le
 const entryLimit = limitArg ? Number.parseInt(limitArg, 10) : Number.POSITIVE_INFINITY;
 
 const root = resolve(import.meta.dir, "../..");
-const defaultTldMdx = "D:\\mdx-playground\\dict-data\\The Little Dict\\TLD.mdx";
+const defaultTldMdx = resolve(root, ".local/TLD.mdx");
 const defaultLdoceMdx = resolve(root, ".local/ldoce6-encn-research.mdx");
 
 const tldPath = resolve(sourceArg ?? process.env.TLD_MDX_PATH ?? defaultTldMdx);
