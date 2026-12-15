@@ -30,16 +30,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -95,6 +99,8 @@ import app.mora.core.model.LookupResult
 import app.mora.core.search.WordNormalizer
 import app.mora.data.AppDependencies
 import app.mora.data.store.ThemeMode
+import app.mora.ui.adaptive.MoraHeightClass
+import app.mora.ui.adaptive.rememberMoraWindowLayout
 import app.mora.ui.entry.DictEntryContent
 import app.mora.ui.theme.MoraTheme
 import kotlinx.coroutines.delay
@@ -232,8 +238,12 @@ private fun OverlayLookupCard(
     val pronState by deps.pronunciationPlayer.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val layout = rememberMoraWindowLayout()
     val containerHeightPx = LocalWindowInfo.current.containerSize.height
-    val maxBodyHeight = with(density) { (containerHeightPx * 0.54f).toDp() }.coerceIn(200.dp, 500.dp)
+    val minBodyHeight = if (layout.heightClass == MoraHeightClass.COMPACT) 160.dp else 200.dp
+    val maxAllowedBodyHeight = if (layout.heightClass == MoraHeightClass.COMPACT) 260.dp else 560.dp
+    val maxBodyHeight = with(density) { (containerHeightPx * 0.54f).toDp() }
+        .coerceIn(minBodyHeight, maxAllowedBodyHeight)
     val enterSlidePx = with(density) { 44.dp.toPx() }
     val dismissThresholdPx = with(density) { 92.dp.toPx() }
     val dismissDistancePx = with(density) { 420.dp.toPx() }
@@ -439,9 +449,13 @@ private fun OverlayLookupCard(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                )
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
                 .graphicsLayer {
                     val p = enterProgress.value.coerceIn(0f, 1f)

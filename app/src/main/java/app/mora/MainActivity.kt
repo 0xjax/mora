@@ -18,17 +18,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.drawable.toDrawable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -36,8 +40,11 @@ import app.mora.core.search.WordNormalizer
 import app.mora.data.AppDependencies
 import app.mora.data.LocalAppDependencies
 import app.mora.data.store.ThemeMode
+import app.mora.ui.adaptive.MoraSection
+import app.mora.ui.adaptive.rememberMoraWindowLayout
 import app.mora.ui.lookup.LookupScreen
 import app.mora.ui.lookup.LookupViewModel
+import app.mora.ui.lookup.WideWorkspaceScreen
 import app.mora.ui.settings.SettingsSheet
 import app.mora.ui.theme.MoraTheme
 import app.mora.ui.theme.themeBackgroundColor
@@ -225,7 +232,7 @@ private fun MoraRoot(
             color = MaterialTheme.colorScheme.background,
         ) {
             CompositionLocalProvider(LocalAppDependencies provides deps) {
-                MoraNavHost(
+                MoraAppShell(
                     deps = deps,
                     pendingCommand = pendingCommand,
                     onCommandConsumed = onCommandConsumed,
@@ -238,16 +245,17 @@ private fun MoraRoot(
 }
 
 @Composable
-private fun MoraNavHost(
+private fun MoraAppShell(
     deps: AppDependencies,
     pendingCommand: MainCommand?,
     onCommandConsumed: (MainCommand) -> Unit,
     clipboardCandidate: String?,
     onDismissClipboardCandidate: () -> Unit,
 ) {
-    val navController = rememberNavController()
+    val layout = rememberMoraWindowLayout()
     val lookupViewModel: LookupViewModel = viewModel(factory = LookupViewModel.Factory(deps))
-    var showSettings by remember { mutableStateOf(false) }
+    var activeSection by rememberSaveable { mutableStateOf(MoraSection.LOOKUP) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var focusTriggerSeq by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(pendingCommand) {
@@ -255,32 +263,72 @@ private fun MoraNavHost(
         when (cmd) {
             is MainCommand.LookupWord -> {
                 showSettings = false
-                navController.popBackStack("lookup", inclusive = false)
+                activeSection = MoraSection.LOOKUP
                 lookupViewModel.submitQuery(cmd.word, pushStack = false)
             }
 
             is MainCommand.FocusSearch -> {
                 showSettings = false
-                navController.popBackStack("lookup", inclusive = false)
+                activeSection = MoraSection.LOOKUP
                 cmd.notice?.let(lookupViewModel::setNotice)
                 focusTriggerSeq = cmd.seq
             }
 
             is MainCommand.LookupRandom -> {
                 showSettings = false
-                navController.popBackStack("lookup", inclusive = false)
+                activeSection = MoraSection.LOOKUP
                 lookupViewModel.lookupRandom()
             }
 
             is MainCommand.OpenWordbook -> {
                 showSettings = false
-                if (navController.currentDestination?.route != "wordbook") {
-                    navController.navigate("wordbook") { launchSingleTop = true }
-                }
+                activeSection = MoraSection.WORDBOOK
             }
         }
         onCommandConsumed(cmd)
     }
+
+    if (layout.isTwoPane) {
+        WideWorkspaceScreen(
+            viewModel = lookupViewModel,
+            layout = layout,
+            activeSection = activeSection,
+            onSelectSection = { activeSection = it },
+            showSettings = showSettings,
+            onShowSettingsChange = { showSettings = it },
+            focusTriggerSeq = focusTriggerSeq,
+            clipboardCandidate = clipboardCandidate,
+            onDismissClipboardCandidate = onDismissClipboardCandidate,
+        )
+    } else {
+        CompactMoraHost(
+            lookupViewModel = lookupViewModel,
+            activeSection = activeSection,
+            onSelectSection = { activeSection = it },
+            showSettings = showSettings,
+            onShowSettingsChange = { showSettings = it },
+            focusTriggerSeq = focusTriggerSeq,
+            clipboardCandidate = clipboardCandidate,
+            onDismissClipboardCandidate = onDismissClipboardCandidate,
+        )
+    }
+}
+
+@Composable
+private fun CompactMoraHost(
+    lookupViewModel: LookupViewModel,
+    activeSection: MoraSection,
+    onSelectSection: (MoraSection) -> Unit,
+    showSettings: Boolean,
+    onShowSettingsChange: (Boolean) -> Unit,
+    focusTriggerSeq: Long,
+    clipboardCandidate: String?,
+    onDismissClipboardCandidate: () -> Unit,
+) {
+    val navController = rememberNavController()
+    val currentSection by rememberUpdatedState(activeSection)
+    val currentOnSelectSection by rememberUpdatedState(onSelectSection)
+    val syncGuard = remember { object { var syncingFromSection = false } }
 
     NavHost(
         navController = navController,
@@ -298,8 +346,8 @@ private fun MoraNavHost(
                 focusTriggerSeq = focusTriggerSeq,
                 clipboardCandidate = clipboardCandidate,
                 onDismissClipboardCandidate = onDismissClipboardCandidate,
-                onOpenWordbook = { navController.navigate("wordbook") },
-                onOpenSettings = { showSettings = true },
+                onOpenWordbook = { onSelectSection(MoraSection.WORDBOOK) },
+                onOpenSettings = { onShowSettingsChange(true) },
             )
         }
         composable("wordbook") {
@@ -309,12 +357,56 @@ private fun MoraNavHost(
                     lookupViewModel.submitQuery(word, pushStack = false)
                     navController.popBackStack()
                 },
-                onOpenSettings = { showSettings = true },
+                onOpenSettings = { onShowSettingsChange(true) },
             )
         }
     }
 
+    DisposableEffect(navController) {
+        var skipNextInitial = navController.currentDestination?.route == "lookup" &&
+            currentSection == MoraSection.WORDBOOK
+        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+            if (skipNextInitial) {
+                skipNextInitial = false
+                return@OnDestinationChangedListener
+            }
+            if (syncGuard.syncingFromSection) return@OnDestinationChangedListener
+            val routeSection = when (destination.route) {
+                "wordbook" -> MoraSection.WORDBOOK
+                "lookup" -> MoraSection.LOOKUP
+                else -> null
+            }
+            if (routeSection != null && routeSection != currentSection) {
+                currentOnSelectSection(routeSection)
+            }
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
+
+    LaunchedEffect(activeSection) {
+        val route = navController.currentDestination?.route
+        syncGuard.syncingFromSection = true
+        try {
+            when (activeSection) {
+                MoraSection.LOOKUP -> {
+                    if (route != "lookup") {
+                        navController.popBackStack("lookup", inclusive = false)
+                    }
+                }
+
+                MoraSection.WORDBOOK -> {
+                    if (route != "wordbook") {
+                        navController.navigate("wordbook") { launchSingleTop = true }
+                    }
+                }
+            }
+        } finally {
+            syncGuard.syncingFromSection = false
+        }
+    }
+
     if (showSettings) {
-        SettingsSheet(onDismiss = { showSettings = false })
+        SettingsSheet(onDismiss = { onShowSettingsChange(false) })
     }
 }

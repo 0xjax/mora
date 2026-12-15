@@ -29,16 +29,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -122,6 +126,7 @@ import app.mora.data.AppDependencies
 import app.mora.data.store.HistoryItem
 import app.mora.data.store.SearchBarPlacement
 import app.mora.data.store.ThemeMode
+import app.mora.ui.adaptive.rememberMoraWindowLayout
 import app.mora.ui.components.EditorialSectionHeader
 import app.mora.ui.components.EmptyHint
 import app.mora.ui.components.GroupDivider
@@ -307,6 +312,7 @@ private fun QuickLookupScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val searchFocusRequester = remember { FocusRequester() }
     val isBottom = settings.searchBarPlacement == SearchBarPlacement.BOTTOM
+    val layout = rememberMoraWindowLayout()
     val imeInsets = WindowInsets.ime
     val isImeVisible by remember(imeInsets, density) {
         derivedStateOf { imeInsets.getBottom(density) > 0 }
@@ -517,50 +523,135 @@ private fun QuickLookupScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                )
                 .windowInsetsPadding(WindowInsets.navigationBars),
         ) {
             if (isBottom) {
                 // 置底单手模式：顶部轻量操作栏（返回 / 词栈回退 + 随机一词 + 在 Mora 中打开）
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Row(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = ::popOrClose)
-                            .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "返回",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp),
-                        )
-                        Text(
-                            text = stack.lastOrNull() ?: stringResource(R.string.qs_tile_label),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (stack.isNotEmpty()) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 160.dp),
-                        )
-                    }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = ::popOrClose)
+                                .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "返回",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp),
+                            )
+                            Text(
+                                text = stack.lastOrNull() ?: stringResource(R.string.qs_tile_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (stack.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 160.dp),
+                            )
+                        }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { lookupRandomWord() },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Casino,
+                                    contentDescription = stringResource(R.string.action_random_word),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = { onOpenInMain(activeWord) },
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = stringResource(R.string.action_open_in_mora),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 置顶搜索模式：仿原生 Google Search Activity，顶栏直合返回 + 搜索胶囊 + 随机 + 主应用接力
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconButton(onClick = ::popOrClose, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "返回",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        QuickSearchInputPill(
+                            value = textFieldValue,
+                            focused = searchFocused,
+                            focusRequester = searchFocusRequester,
+                            onFocusChanged = { focused ->
+                                searchFocused = focused
+                                if (focused && result != null && textFieldValue.text.isNotEmpty() && !queryEditedSinceLookup) {
+                                    textFieldValue = textFieldValue.copy(
+                                        selection = TextRange(0, textFieldValue.text.length),
+                                    )
+                                }
+                            },
+                            onValueChange = { next ->
+                                queryEditedSinceLookup = true
+                                textFieldValue = next
+                            },
+                            onSubmit = { executeLookup(textFieldValue.text, pushStack = true) },
+                            onClear = {
+                                queryEditedSinceLookup = true
+                                suggestions = emptyList()
+                                textFieldValue = TextFieldValue("")
+                                searchFocusRequester.requestFocus()
+                                keyboard?.show()
+                            },
+                            onRequestFocus = {
+                                searchFocusRequester.requestFocus()
+                                keyboard?.show()
+                            },
+                            exitOnBackBeforeIme = result == null,
+                            onExitBeforeIme = {
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                                onClose()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
                         IconButton(
                             onClick = { lookupRandomWord() },
-                            modifier = Modifier.size(42.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Casino,
@@ -571,7 +662,7 @@ private fun QuickLookupScreen(
                         }
                         IconButton(
                             onClick = { onOpenInMain(activeWord) },
-                            modifier = Modifier.size(42.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
@@ -582,90 +673,19 @@ private fun QuickLookupScreen(
                         }
                     }
                 }
-            } else {
-                // 置顶搜索模式：仿原生 Google Search Activity，顶栏直合返回 + 搜索胶囊 + 随机 + 主应用接力
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    IconButton(onClick = ::popOrClose, modifier = Modifier.size(44.dp)) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "返回",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    QuickSearchInputPill(
-                        value = textFieldValue,
-                        focused = searchFocused,
-                        focusRequester = searchFocusRequester,
-                        onFocusChanged = { focused ->
-                            searchFocused = focused
-                            if (focused && result != null && textFieldValue.text.isNotEmpty() && !queryEditedSinceLookup) {
-                                textFieldValue = textFieldValue.copy(
-                                    selection = TextRange(0, textFieldValue.text.length),
-                                )
-                            }
-                        },
-                        onValueChange = { next ->
-                            queryEditedSinceLookup = true
-                            textFieldValue = next
-                        },
-                        onSubmit = { executeLookup(textFieldValue.text, pushStack = true) },
-                        onClear = {
-                            queryEditedSinceLookup = true
-                            suggestions = emptyList()
-                            textFieldValue = TextFieldValue("")
-                            searchFocusRequester.requestFocus()
-                            keyboard?.show()
-                        },
-                        onRequestFocus = {
-                            searchFocusRequester.requestFocus()
-                            keyboard?.show()
-                        },
-                        exitOnBackBeforeIme = result == null,
-                        onExitBeforeIme = {
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                            onClose()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = { lookupRandomWord() },
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Casino,
-                            contentDescription = stringResource(R.string.action_random_word),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(
-                        onClick = { onOpenInMain(activeWord) },
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = stringResource(R.string.action_open_in_mora),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
             }
 
-            // 中央主内容区（统一顶对齐；滚动尾部额外留出底栏与键盘高度，既不遮挡又绝不随键盘上下抽动）
-            Box(
+            // 中央主内容区（统一顶对齐；宽屏 Spotlight 对称限宽 720dp，全宽区域均可滚）
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
             ) {
+                val contentHorizontalPadding = if (layout.isTwoPane) {
+                    ((maxWidth - 720.dp) / 2f).coerceAtLeast(16.dp)
+                } else {
+                    16.dp
+                }
                 when {
                     !isBottom && showSuggestions -> {
                         QuickSuggestionList(
@@ -673,6 +693,7 @@ private fun QuickLookupScreen(
                             suggestions = suggestions,
                             reverseOrder = false,
                             onPick = { picked -> executeLookup(picked, pushStack = true) },
+                            horizontalPadding = contentHorizontalPadding,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -685,8 +706,8 @@ private fun QuickLookupScreen(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(
-                                    start = 16.dp,
-                                    end = 16.dp,
+                                    start = contentHorizontalPadding,
+                                    end = contentHorizontalPadding,
                                     top = 10.dp,
                                     bottom = 10.dp,
                                 ),
@@ -761,6 +782,7 @@ private fun QuickLookupScreen(
                             historyLoaded = historyLoaded,
                             savedNorms = savedNorms,
                             extraBottomReserve = if (isBottom) 80.dp else 16.dp,
+                            horizontalPadding = contentHorizontalPadding,
                             onPickWord = { picked -> executeLookup(picked, pushStack = false) },
                             onPickClipboard = { clip ->
                                 onDismissClipboardCandidate()
@@ -802,8 +824,13 @@ private fun QuickLookupScreen(
                             1f to bg,
                         ),
                     )
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    .windowInsetsPadding(
+                        WindowInsets.navigationBars
+                            .union(WindowInsets.ime)
+                            .union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                    )
                     .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (showSuggestions) {
@@ -813,6 +840,7 @@ private fun QuickLookupScreen(
                         reverseOrder = true,
                         onPick = { picked -> executeLookup(picked, pushStack = true) },
                         maxHeight = 276.dp,
+                        modifier = Modifier.widthIn(max = 720.dp),
                     )
                 }
                 QuickSearchInputPill(
@@ -849,7 +877,9 @@ private fun QuickLookupScreen(
                         focusManager.clearFocus()
                         onClose()
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth(),
                 )
             }
         }
@@ -992,6 +1022,7 @@ private fun QuickSuggestionList(
     suggestions: List<DictSuggestion>,
     reverseOrder: Boolean,
     onPick: (String) -> Unit,
+    horizontalPadding: Dp = 16.dp,
     modifier: Modifier = Modifier,
 ) {
     val cleanQuery = query.trim()
@@ -1001,7 +1032,7 @@ private fun QuickSuggestionList(
     LazyColumn(
         modifier = modifier,
         reverseLayout = reverseOrder,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
     ) {
         itemsIndexed(
             items = suggestions,
@@ -1055,6 +1086,7 @@ private fun QuickIdleBody(
     historyLoaded: Boolean,
     savedNorms: Set<String>,
     extraBottomReserve: Dp,
+    horizontalPadding: Dp = 16.dp,
     onPickWord: (String) -> Unit,
     onPickClipboard: (String) -> Unit,
     onDismissClipboard: () -> Unit,
@@ -1064,7 +1096,7 @@ private fun QuickIdleBody(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = horizontalPadding, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (clipboardWord != null) {

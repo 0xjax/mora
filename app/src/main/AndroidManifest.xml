@@ -21,7 +21,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
@@ -42,7 +42,7 @@
         <!-- 桌面搜索小组件专用的独立不透明快捷查词页：顺应系统小组件展开/收回形变动画，隔离任务栈不覆盖主应用。 -->
         <activity
             android:name=".QuickLookupActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
@@ -53,7 +53,7 @@
         <!-- 跨应用划词瞬查透明底卡：在原阅读任务栈内 0ms 弹出原生释义，taskAffinity 置空避免拉起主应用。 -->
         <activity
             android:name=".LookupOverlayActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/overlay_action_label"

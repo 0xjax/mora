@@ -1423,6 +1423,7 @@ private fun LdoceSectionHeaderBlock(
                     tabs = labels,
                     selectedIndex = selectedIndex,
                     onSelect = onSelectVariant,
+                    modifier = Modifier.widthIn(max = 440.dp),
                 )
             } else {
                 FlowRow(
@@ -2435,6 +2436,7 @@ private fun CocaGenreChart(item: CocaFreq) {
                 ) {
                     Box(
                         modifier = Modifier
+                            .widthIn(max = 36.dp)
                             .fillMaxWidth()
                             .fillMaxHeight(ratio)
                             .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
